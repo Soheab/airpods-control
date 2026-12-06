@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="368" height="440" viewBox="0 0 368 440">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0d1018"/>
+    </linearGradient>
+  </defs>
+  <rect width="368" height="440" rx="16" fill="url(#bg)" stroke="#ffffff26"/>
+  <rect x="167" y="6" width="34" height="3.5" rx="1.75" fill="#ffffff38"/>
+  <circle cx="24" cy="28" r="5" fill="#30d158"/>
+  <text x="38" y="33" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">AirPods Pro</text>
+  <text x="38" y="47" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10" font-weight="600">AIRPODS PRO 2 (USB-C) • CONNECTED</text>
+  <rect x="14" y="60" width="340" height="32" rx="16" fill="#080a1285" stroke="#ffffff1f"/>
+  <rect x="129" y="63" width="110" height="26" rx="13" fill="#ffffff30" stroke="#ffffff55"/>
+  <text x="72" y="80" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="12">AirPods</text>
+  <text x="184" y="80" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">Audio</text>
+  <text x="296" y="80" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="12">Settings</text>
+
+  <!-- Volume + Play/Pause + Mute Card -->
+  <rect x="14" y="102" width="340" height="66" rx="18" fill="#ffffff0e" stroke="#ffffff20"/>
+  <text x="28" y="124" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Volume • 68%</text>
+  <rect x="204" y="110" width="62" height="24" rx="12" fill="#30d15833" stroke="#30d158"/>
+  <text x="235" y="126" text-anchor="middle" fill="#30d158" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">Pause</text>
+  <rect x="272" y="110" width="70" height="24" rx="12" fill="#ffffff14" stroke="#ffffff33"/>
+  <text x="307" y="126" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">Mute</text>
+  <rect x="28" y="146" width="312" height="6" rx="3" fill="#ffffff20"/>
+  <rect x="28" y="146" width="212" height="6" rx="3" fill="#0a84ff"/>
+  <circle cx="240" cy="149" r="7" fill="#ffffff"/>
+
+  <!-- AirPlay & Speakers Card -->
+  <rect x="14" y="178" width="340" height="244" rx="20" fill="#ffffff0e" stroke="#ffffff20"/>
+  <text x="28" y="202" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">AirPlay &amp; Speakers</text>
+  <rect x="272" y="186" width="70" height="24" rx="12" fill="#ffffff14" stroke="#ffffff33"/>
+  <text x="307" y="202" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="11">Refresh</text>
+
+  <rect x="24" y="222" width="320" height="46" rx="14" fill="#0a84ff3d" stroke="#48a8ff"/>
+  <circle cx="48" cy="245" r="13" fill="#0a84ff"/>
+  <text x="72" y="249" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">AirPods Pro (Stereo)</text>
+
+  <rect x="24" y="276" width="320" height="46" rx="14" fill="#ffffff0e" stroke="#ffffff20"/>
+  <circle cx="48" cy="299" r="13" fill="#ffffff1a"/>
+  <text x="72" y="303" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5">Speakers (Realtek Audio)</text>
+
+  <rect x="24" y="330" width="320" height="46" rx="14" fill="#ffffff0e" stroke="#ffffff20"/>
+  <circle cx="48" cy="353" r="13" fill="#ffffff1a"/>
+  <text x="72" y="357" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5">Monitor Audio (HDMI)</text>
+</svg>

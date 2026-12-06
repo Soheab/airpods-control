@@ -1,0 +1,160 @@
+//! User preferences & configuration stored safely in `%APPDATA%\PodsControl\config.json`.
+
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    /// Automatically pause Windows media when removing an AirPod, and resume when putting back in.
+    pub auto_ear_detection: bool,
+    /// When enabled, only pause media when BOTH AirPods are out of your ears (disabled by default).
+    #[serde(default)]
+    pub single_airpod_mode: bool,
+    /// When enabled, never auto-resume media that was already paused manually (enabled by default).
+    #[serde(default = "default_true")]
+    pub stay_paused_if_manual: bool,
+    /// Minimum time (in milliseconds, 0..=3000) an AirPod must stay out before pausing media.
+    #[serde(default)]
+    pub remove_to_pause_delay_ms: u32,
+    /// Show the iOS-style animated case popup when opening the AirPods case or connecting.
+    pub show_case_popup: bool,
+    /// Duration in seconds before the case popup automatically dismisses.
+    pub popup_duration_secs: f32,
+    /// Show Windows toast notification when either AirPod drops at or below `low_battery_threshold`.
+    pub low_battery_notifications: bool,
+    pub low_battery_threshold: u8,
+    /// Automatically switch default Windows audio output to AirPods when connected.
+    pub auto_switch_audio_output: bool,
+    /// Automatically dip Windows system volume when Conversation Awareness detects speech (via AAP bridge).
+    pub conversation_volume_ducking: bool,
+    /// Minimum BLE RSSI signal threshold (in dBm, e.g., -72) so nearby strangers' AirPods are ignored.
+    pub min_rssi_dbm: i16,
+    /// Optional locked Bluetooth device name filter (e.g., "AirPods").
+    pub preferred_device_name: String,
+    /// Optional COM port for user-space ESP32 / USB-Serial AAP bridge (e.g., `"COM4"`, or empty for auto-detect).
+    pub aap_serial_port: String,
+    /// Enable global keyboard shortcuts (`Ctrl+Alt+A` toggle UI, `Ctrl+Alt+C` connect/audio switch, `Ctrl+Alt+N` cycle ANC).
+    pub enable_global_hotkeys: bool,
+    /// Start automatically when logging into Windows.
+    pub run_on_startup: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            auto_ear_detection: true,
+            single_airpod_mode: false,
+            stay_paused_if_manual: true,
+            remove_to_pause_delay_ms: 0,
+            show_case_popup: true,
+            popup_duration_secs: 5.5,
+            low_battery_notifications: true,
+            low_battery_threshold: 20,
+            auto_switch_audio_output: true,
+            conversation_volume_ducking: true,
+            min_rssi_dbm: -75,
+            preferred_device_name: String::from("AirPods"),
+            aap_serial_port: String::new(),
+            enable_global_hotkeys: true,
+            run_on_startup: false,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn config_path() -> Option<PathBuf> {
+        ProjectDirs::from("com", "PodsControl", "PodsControl")
+            .map(|dirs| dirs.config_dir().join("config.json"))
+    }
+
+    pub fn load() -> Self {
+        let mut cfg = if let Some(path) = Self::config_path() {
+            if let Ok(raw) = fs::read_to_string(&path) {
+                serde_json::from_str::<Self>(&raw).unwrap_or_default()
+            } else {
+                Self::default()
+            }
+        } else {
+            Self::default()
+        };
+        // Always reflect the real Windows Startup registry state
+        cfg.run_on_startup = Self::is_startup_registered();
+        cfg
+    }
+
+    pub fn is_startup_registered() -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            use std::process::Command;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            Command::new("reg")
+                .args([
+                    "query",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "PodsControl",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    }
+
+    pub fn save(&self) {
+        if let Some(path) = Self::config_path() {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(self) {
+                let _ = fs::write(path, json);
+            }
+        }
+    }
+
+    /// Updates the current-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry cleanly (zero admin needed).
+    pub fn sync_startup_registry(&self) {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            use std::process::Command;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            if self.run_on_startup {
+                if let Ok(exe) = std::env::current_exe() {
+                    let val = format!("\"{}\" --minimized", exe.display());
+                    let _ = Command::new("reg")
+                        .args([
+                            "add",
+                            run_key,
+                            "/v",
+                            "PodsControl",
+                            "/t",
+                            "REG_SZ",
+                            "/d",
+                            &val,
+                            "/f",
+                        ])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output();
+                }
+            } else {
+                let _ = Command::new("reg")
+                    .args(["delete", run_key, "/v", "PodsControl", "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
+            }
+        }
+    }
+}

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="368" height="540" viewBox="0 0 368 540">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0d1018"/>
+    </linearGradient>
+  </defs>
+  <rect width="368" height="540" rx="16" fill="url(#bg)" stroke="#ffffff26"/>
+  <rect x="167" y="6" width="34" height="3.5" rx="1.75" fill="#ffffff38"/>
+  <circle cx="24" cy="28" r="5" fill="#30d158"/>
+  <text x="38" y="33" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">AirPods Pro</text>
+  <text x="38" y="47" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10" font-weight="600">AIRPODS PRO 2 (USB-C) • CONNECTED</text>
+  <rect x="14" y="60" width="340" height="32" rx="16" fill="#080a1285" stroke="#ffffff1f"/>
+  <rect x="241" y="63" width="110" height="26" rx="13" fill="#ffffff30" stroke="#ffffff55"/>
+  <text x="72" y="80" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="12">AirPods</text>
+  <text x="184" y="80" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="12">Audio</text>
+  <text x="296" y="80" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">Settings</text>
+
+  <!-- Card 1 -->
+  <rect x="14" y="98" width="340" height="184" rx="20" fill="#ffffff0e" stroke="#ffffff20"/>
+  <text x="26" y="122" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Launch at Login</text>
+  <text x="26" y="136" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10.5">Start quietly in tray with Windows</text>
+  <rect x="296" y="112" width="44" height="24" rx="12" fill="#30d158"/>
+  <circle cx="328" cy="124" r="9.5" fill="#ffffff"/>
+  <line x1="26" y1="146" x2="342" y2="146" stroke="#ffffff16"/>
+
+  <text x="26" y="167" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Auto-Route Audio</text>
+  <text x="26" y="181" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10.5">Switch PC speakers &amp; AirPods on ear</text>
+  <rect x="296" y="157" width="44" height="24" rx="12" fill="#30d158"/>
+  <circle cx="328" cy="169" r="9.5" fill="#ffffff"/>
+  <line x1="26" y1="191" x2="342" y2="191" stroke="#ffffff16"/>
+
+  <text x="26" y="212" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Single AirPod Mode</text>
+  <text x="26" y="226" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10.5">Only pause when both buds are out</text>
+  <rect x="296" y="202" width="44" height="24" rx="12" fill="#ffffff24"/>
+  <circle cx="308" cy="214" r="9.5" fill="#ffffff"/>
+  <line x1="26" y1="236" x2="342" y2="236" stroke="#ffffff16"/>
+
+  <text x="26" y="257" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Stay Paused if Manual</text>
+  <text x="26" y="271" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10.5">Never auto-resume manually paused media</text>
+  <rect x="296" y="247" width="44" height="24" rx="12" fill="#30d158"/>
+  <circle cx="328" cy="259" r="9.5" fill="#ffffff"/>
+
+  <!-- Card 2 -->
+  <rect x="14" y="290" width="340" height="194" rx="20" fill="#ffffff0e" stroke="#ffffff20"/>
+  <text x="26" y="314" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Low Battery Alerts</text>
+  <text x="26" y="328" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10.5">Native Windows toast notification</text>
+  <rect x="296" y="304" width="44" height="24" rx="12" fill="#30d158"/>
+  <circle cx="328" cy="316" r="9.5" fill="#ffffff"/>
+  <line x1="26" y1="338" x2="342" y2="338" stroke="#ffffff16"/>
+
+  <text x="26" y="356" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="11">Low Battery Alert Threshold</text>
+  <text x="342" y="356" text-anchor="end" fill="#64d2ff" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">20%</text>
+  <rect x="26" y="368" width="316" height="6" rx="3" fill="#ffffff20"/>
+  <rect x="26" y="368" width="135" height="6" rx="3" fill="#0a84ff"/>
+  <circle cx="161" cy="371" r="7" fill="#ffffff"/>
+
+  <text x="26" y="402" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="11">Remove-to-Pause Delay</text>
+  <text x="342" y="402" text-anchor="end" fill="#64d2ff" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">Instant</text>
+  <rect x="26" y="414" width="316" height="6" rx="3" fill="#ffffff20"/>
+  <circle cx="33" cy="417" r="7" fill="#ffffff"/>
+
+  <text x="26" y="448" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="11">Proximity Signal Cutoff</text>
+  <text x="342" y="448" text-anchor="end" fill="#64d2ff" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">-75 dBm</text>
+  <rect x="26" y="460" width="316" height="6" rx="3" fill="#ffffff20"/>
+  <rect x="26" y="460" width="126" height="6" rx="3" fill="#30d158"/>
+  <circle cx="152" cy="463" r="7" fill="#ffffff"/>
+
+  <!-- Footer -->
+  <text x="18" y="514" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="11">Ctrl+Alt+A Window  •  Ctrl+Alt+C Audio</text>
+  <rect x="286" y="496" width="68" height="28" rx="14" fill="#ff453a28" stroke="#ff453a8c"/>
+  <text x="320" y="514" text-anchor="middle" fill="#ff453a" font-family="Segoe UI, sans-serif" font-size="11.5" font-weight="600">Quit</text>
+</svg>

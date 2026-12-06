@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="368" height="440" viewBox="0 0 368 440">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0d1018"/>
+    </linearGradient>
+    <linearGradient id="cta" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#16a34a"/>
+    </linearGradient>
+  </defs>
+  <rect width="368" height="440" rx="16" fill="url(#bg)" stroke="#ffffff26"/>
+  <rect x="167" y="6" width="34" height="3.5" rx="1.75" fill="#ffffff38"/>
+  <circle cx="24" cy="28" r="5" fill="#30d158"/>
+  <text x="38" y="33" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700">AirPods Pro</text>
+  <text x="38" y="47" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10" font-weight="600">AIRPODS PRO 2 (USB-C) • CONNECTED</text>
+  <rect x="14" y="60" width="340" height="32" rx="16" fill="#080a1285" stroke="#ffffff1f"/>
+  <rect x="17" y="63" width="110" height="26" rx="13" fill="#ffffff30" stroke="#ffffff55"/>
+  <text x="72" y="80" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12" font-weight="600">AirPods</text>
+  <text x="184" y="80" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="12">Audio</text>
+  <text x="296" y="80" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="12">Settings</text>
+
+  <!-- Hero Card -->
+  <rect x="14" y="102" width="340" height="214" rx="20" fill="#ffffff0e" stroke="#ffffff20"/>
+  <!-- Case & Buds illustration -->
+  <rect x="148" y="122" width="72" height="58" rx="16" fill="#e5e7eb" stroke="#ffffff"/>
+  <line x1="148" y1="140" x2="220" y2="140" stroke="#9ca3af" stroke-width="1.5"/>
+  <circle cx="184" cy="154" r="3" fill="#30d158"/>
+  <circle cx="118" cy="144" r="12" fill="#f3f4f6"/>
+  <rect x="114" y="152" width="7" height="22" rx="3.5" fill="#e5e7eb"/>
+  <circle cx="250" cy="144" r="12" fill="#f3f4f6"/>
+  <rect x="247" y="152" width="7" height="22" rx="3.5" fill="#e5e7eb"/>
+
+  <!-- Battery Rings -->
+  <circle cx="76" cy="222" r="20" fill="none" stroke="#ffffff1c" stroke-width="4"/>
+  <circle cx="76" cy="222" r="20" fill="none" stroke="#30d158" stroke-width="4" stroke-dasharray="120 126" transform="rotate(-90 76 222)"/>
+  <text x="76" y="226" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700">95%</text>
+  <text x="76" y="256" text-anchor="middle" fill="#64d2ff" font-family="Segoe UI, sans-serif" font-size="10.5" font-weight="600">Left • In Ear</text>
+
+  <circle cx="184" cy="222" r="20" fill="none" stroke="#ffffff1c" stroke-width="4"/>
+  <circle cx="184" cy="222" r="20" fill="none" stroke="#30d158" stroke-width="4" stroke-dasharray="100 126" transform="rotate(-90 184 222)"/>
+  <text x="184" y="226" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700">80%</text>
+  <text x="184" y="256" text-anchor="middle" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="10.5">Case</text>
+
+  <circle cx="292" cy="222" r="20" fill="none" stroke="#ffffff1c" stroke-width="4"/>
+  <circle cx="292" cy="222" r="20" fill="none" stroke="#30d158" stroke-width="4" stroke-dasharray="115 126" transform="rotate(-90 292 222)"/>
+  <text x="292" y="226" text-anchor="middle" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700">90%</text>
+  <text x="292" y="256" text-anchor="middle" fill="#64d2ff" font-family="Segoe UI, sans-serif" font-size="10.5" font-weight="600">Right • In Ear</text>
+
+  <!-- CTA -->
+  <rect x="26" y="270" width="316" height="34" rx="17" fill="url(#cta)"/>
+  <text x="184" y="291" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Disconnect AirPods</text>
+
+  <!-- Bento Tiles -->
+  <rect x="14" y="328" width="166" height="86" rx="18" fill="#30d15826" stroke="#30d15866"/>
+  <circle cx="42" cy="371" r="14" fill="#30d158"/>
+  <text x="66" y="367" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Ear Detection</text>
+  <text x="66" y="383" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="11">Auto-Pause On</text>
+
+  <rect x="188" y="328" width="166" height="86" rx="18" fill="#0a84ff26" stroke="#0a84ff66"/>
+  <circle cx="216" cy="371" r="14" fill="#0a84ff"/>
+  <text x="240" y="367" fill="#f8faff" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Case Sheet</text>
+  <text x="240" y="383" fill="#aeb8ce" font-family="Segoe UI, sans-serif" font-size="11">iOS Continuity</text>
+</svg>

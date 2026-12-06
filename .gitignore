@@ -1,0 +1,11 @@
+target/
+Cargo.lock
+*.pdb
+*.exe
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+scripts/
+src/bin/
