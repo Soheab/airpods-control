@@ -100,7 +100,8 @@ impl AapSerialBridge {
                 );
 
                 if required_size > 4 && required_size < 4096 {
-                    let mut buf = vec![0u8; required_size as usize];
+                    // Back the buffer with u32s so the struct pointer is correctly aligned.
+                    let mut buf = vec![0u32; (required_size as usize).div_ceil(4)];
                     let detail_ptr = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
                     (*detail_ptr).cbSize =
                         std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
@@ -116,7 +117,7 @@ impl AapSerialBridge {
                     .is_ok()
                     {
                         // Extract null-terminated UTF-16 DevicePath starting at offset 4 (`cbSize` is u32)
-                        let path_ptr = buf.as_ptr().add(4) as *const u16;
+                        let path_ptr = (buf.as_ptr() as *const u8).add(4) as *const u16;
                         let max_u16 = (required_size as usize - 4) / 2;
                         let mut wide = Vec::with_capacity(max_u16);
                         for i in 0..max_u16 {
