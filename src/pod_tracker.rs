@@ -50,27 +50,39 @@ fn close(a: Option<u8>, b: Option<u8>) -> Option<bool> {
 }
 
 impl PodTracker {
-    pub fn check(&mut self, address: u64, report: &BleProximityReport, now: Instant) -> Verdict {
+    fn is_same_pair(t: &Tracked, address: u64, report: &BleProximityReport) -> bool {
+        if t.model != report.model {
+            return false;
+        }
+        if t.address == address {
+            return true;
+        }
+        // Same model, different address: only an address rotation if the batteries match.
+        let checks = [
+            close(t.left, report.left_battery),
+            close(t.right, report.right_battery),
+            close(t.case, report.case_battery),
+        ];
+        let compared = checks.iter().filter(|c| c.is_some()).count();
+        compared > 0 && checks.iter().all(|c| c.unwrap_or(true))
+    }
+
+    /// Classifies one advertisement. With `allow_adopt` false (the AirPods aren't connected to
+    /// this PC) only the already-known pair is accepted; nothing new is adopted.
+    pub fn check(
+        &mut self,
+        address: u64,
+        report: &BleProximityReport,
+        now: Instant,
+        allow_adopt: bool,
+    ) -> Verdict {
         let verdict = match &self.tracked {
-            None => Verdict::AdoptedNew,
-            Some(t) if now.duration_since(t.last_accepted) >= STALE_AFTER => Verdict::AdoptedNew,
-            Some(t) if t.address == address && t.model == report.model => Verdict::Accepted,
-            Some(t) if t.model != report.model => Verdict::Rejected,
-            Some(t) => {
-                // Same model, different address: accept only if it looks like the same pair.
-                let checks = [
-                    close(t.left, report.left_battery),
-                    close(t.right, report.right_battery),
-                    close(t.case, report.case_battery),
-                ];
-                let compared = checks.iter().filter(|c| c.is_some()).count();
-                let all_match = checks.iter().all(|c| c.unwrap_or(true));
-                if compared > 0 && all_match {
-                    Verdict::Accepted
-                } else {
-                    Verdict::Rejected
-                }
+            Some(t) if Self::is_same_pair(t, address, report) => Verdict::Accepted,
+            Some(t) if allow_adopt && now.duration_since(t.last_accepted) >= STALE_AFTER => {
+                Verdict::AdoptedNew
             }
+            None if allow_adopt => Verdict::AdoptedNew,
+            _ => Verdict::Rejected,
         };
 
         if verdict != Verdict::Rejected {
@@ -124,11 +136,11 @@ mod tests {
         let mut t = PodTracker::default();
         let now = Instant::now();
         assert_eq!(
-            t.check(1, &report(PRO2, Some(80), Some(70), None), now),
+            t.check(1, &report(PRO2, Some(80), Some(70), None), now, true),
             Verdict::AdoptedNew
         );
         assert_eq!(
-            t.check(1, &report(PRO2, Some(70), Some(70), None), now),
+            t.check(1, &report(PRO2, Some(70), Some(70), None), now, true),
             Verdict::Accepted
         );
     }
@@ -137,12 +149,12 @@ mod tests {
     fn rejects_neighbour_with_same_model_and_different_battery() {
         let mut t = PodTracker::default();
         let now = Instant::now();
-        t.check(1, &report(PRO2, Some(80), Some(70), None), now);
+        t.check(1, &report(PRO2, Some(80), Some(70), None), now, true);
         let neighbour = report(PRO2, Some(30), Some(40), Some(90));
-        assert_eq!(t.check(2, &neighbour, now), Verdict::Rejected);
+        assert_eq!(t.check(2, &neighbour, now, true), Verdict::Rejected);
         // Still tracking the original pair.
         assert_eq!(
-            t.check(1, &report(PRO2, Some(80), Some(70), None), now),
+            t.check(1, &report(PRO2, Some(80), Some(70), None), now, true),
             Verdict::Accepted
         );
     }
@@ -151,27 +163,27 @@ mod tests {
     fn rejects_different_model() {
         let mut t = PodTracker::default();
         let now = Instant::now();
-        t.check(1, &report(PRO2, Some(80), Some(70), None), now);
+        t.check(1, &report(PRO2, Some(80), Some(70), None), now, true);
         let other = report(AirPodsModel::AirPods3, Some(80), Some(70), None);
-        assert_eq!(t.check(2, &other, now), Verdict::Rejected);
+        assert_eq!(t.check(2, &other, now, true), Verdict::Rejected);
     }
 
     #[test]
     fn follows_address_rotation_when_batteries_match() {
         let mut t = PodTracker::default();
         let now = Instant::now();
-        t.check(1, &report(PRO2, Some(80), Some(70), None), now);
+        t.check(1, &report(PRO2, Some(80), Some(70), None), now, true);
         assert_eq!(
-            t.check(9, &report(PRO2, Some(80), Some(60), None), now),
+            t.check(9, &report(PRO2, Some(80), Some(60), None), now, true),
             Verdict::Accepted
         );
         assert_eq!(
-            t.check(9, &report(PRO2, Some(80), Some(60), None), now),
+            t.check(9, &report(PRO2, Some(80), Some(60), None), now, true),
             Verdict::Accepted
         );
         // The old address is now someone else.
         assert_eq!(
-            t.check(1, &report(PRO2, Some(20), Some(20), None), now),
+            t.check(1, &report(PRO2, Some(20), Some(20), None), now, true),
             Verdict::Rejected
         );
     }
@@ -180,9 +192,32 @@ mod tests {
     fn rejects_new_address_with_nothing_to_compare() {
         let mut t = PodTracker::default();
         let now = Instant::now();
-        t.check(1, &report(PRO2, Some(80), None, None), now);
+        t.check(1, &report(PRO2, Some(80), None, None), now, true);
         assert_eq!(
-            t.check(2, &report(PRO2, None, Some(50), None), now),
+            t.check(2, &report(PRO2, None, Some(50), None), now, true),
+            Verdict::Rejected
+        );
+    }
+
+    #[test]
+    fn only_known_pair_while_disconnected() {
+        let mut t = PodTracker::default();
+        let now = Instant::now();
+        // Nothing known yet: nothing is adopted while disconnected.
+        assert_eq!(
+            t.check(1, &report(PRO2, Some(80), Some(70), Some(50)), now, false),
+            Verdict::Rejected
+        );
+        t.check(1, &report(PRO2, Some(80), Some(70), Some(50)), now, true);
+        // Own case opened long after (new address, same batteries): still recognised.
+        let later = now + Duration::from_secs(600);
+        assert_eq!(
+            t.check(5, &report(PRO2, Some(80), Some(70), Some(50)), later, false),
+            Verdict::Accepted
+        );
+        // Someone else's case: ignored, and not adopted even though ours went quiet.
+        assert_eq!(
+            t.check(6, &report(PRO2, Some(20), Some(30), Some(90)), later, false),
             Verdict::Rejected
         );
     }
@@ -191,10 +226,10 @@ mod tests {
     fn adopts_new_pair_after_going_quiet() {
         let mut t = PodTracker::default();
         let start = Instant::now();
-        t.check(1, &report(PRO2, Some(80), Some(70), None), start);
+        t.check(1, &report(PRO2, Some(80), Some(70), None), start, true);
         let later = start + STALE_AFTER;
         assert_eq!(
-            t.check(2, &report(PRO2, Some(10), Some(10), None), later),
+            t.check(2, &report(PRO2, Some(10), Some(10), None), later, true),
             Verdict::AdoptedNew
         );
     }

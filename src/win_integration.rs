@@ -218,6 +218,82 @@ pub fn query_paired_airpods(name_filter: &str) -> Option<PairedAirPodsStatus> {
     None
 }
 
+/// Keeps a `ConnectionStatusChanged` subscription on the paired AirPods alive.
+pub struct ConnectionWatch {
+    device: BluetoothDevice,
+    token: windows::Foundation::EventRegistrationToken,
+}
+
+impl Drop for ConnectionWatch {
+    fn drop(&mut self) {
+        let _ = self.device.RemoveConnectionStatusChanged(self.token);
+    }
+}
+
+/// Subscribes to connect/disconnect events of the paired AirPods matching `name_filter`.
+/// Each change posts `msg` to `hwnd` with `wparam` = 1 when connected, 0 when not.
+pub fn watch_airpods_connection(
+    name_filter: &str,
+    hwnd: isize,
+    msg: u32,
+) -> Option<ConnectionWatch> {
+    use windows::Foundation::TypedEventHandler;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+    let device = find_paired_airpods_device(name_filter)?;
+    let handler =
+        TypedEventHandler::<BluetoothDevice, windows::core::IInspectable>::new(move |sender, _| {
+            if let Some(dev) = sender.as_ref() {
+                let connected = dev
+                    .ConnectionStatus()
+                    .map(|s| s == BluetoothConnectionStatus::Connected)
+                    .unwrap_or(false);
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd as *mut _),
+                        msg,
+                        WPARAM(connected as usize),
+                        LPARAM(0),
+                    );
+                }
+            }
+            Ok(())
+        });
+    let token = device.ConnectionStatusChanged(&handler).ok()?;
+    Some(ConnectionWatch { device, token })
+}
+
+fn find_paired_airpods_device(name_filter: &str) -> Option<BluetoothDevice> {
+    let selector = BluetoothDevice::GetDeviceSelectorFromPairingState(true).ok()?;
+    let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)
+        .ok()?
+        .get()
+        .ok()?;
+    let filter_lower = name_filter.trim().to_lowercase();
+    for dev_info in devices {
+        let name_lower = dev_info
+            .Name()
+            .map(|s| s.to_string().to_lowercase())
+            .unwrap_or_default();
+        let matches = if !filter_lower.is_empty() {
+            name_lower.contains(&filter_lower)
+        } else {
+            name_lower.contains("airpods") || name_lower.contains("beats")
+        };
+        if matches {
+            if let Ok(dev) = dev_info
+                .Id()
+                .and_then(|id| BluetoothDevice::FromIdAsync(&id))
+                .and_then(|op| op.get())
+            {
+                return Some(dev);
+            }
+        }
+    }
+    None
+}
+
 /// Lists active Windows audio render endpoints and marks which one is currently default.
 pub fn list_audio_render_endpoints() -> Vec<AudioEndpointInfo> {
     let mut results = Vec::new();

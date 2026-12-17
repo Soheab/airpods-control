@@ -72,6 +72,7 @@ const WM_BLE_WAKE: u32 = WM_APP + 11;
 const WM_BRIDGE_WAKE: u32 = WM_APP + 12;
 const WM_SHOW_EXISTING: u32 = WM_APP + 13;
 const WM_UPDATE_WAKE: u32 = WM_APP + 14;
+const WM_CONNECTION_CHANGED: u32 = WM_APP + 15;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 const TIMER_ANIM: usize = 1;
@@ -296,6 +297,8 @@ struct AppController {
     pending_pause_since: Option<Instant>,
     /// Filters out advertisements from other people's AirPods.
     pod_tracker: pod_tracker::PodTracker,
+    /// Live connect/disconnect notifications for the paired AirPods.
+    connection_watch: Option<win_integration::ConnectionWatch>,
     paused_by_ear_detection: std::sync::Arc<std::sync::atomic::AtomicBool>,
     low_battery_notified: bool,
     saved_pre_duck_volume: Option<f32>,
@@ -377,6 +380,7 @@ impl AppController {
             pending_in_ear: None,
             pending_pause_since: None,
             pod_tracker: pod_tracker::PodTracker::default(),
+            connection_watch: None,
             paused_by_ear_detection: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             low_battery_notified: false,
             saved_pre_duck_volume: None,
@@ -752,8 +756,17 @@ impl AppController {
 
             let rep = update.report;
 
+            // Advertisements can't be tied to the paired device directly (their address is
+            // random), so only adopt a new pair while the paired AirPods are connected to this
+            // PC. While they aren't, only the already-known pair is accepted (so opening your
+            // case still shows its battery and popup), and ear detection is skipped.
+            let connected = self.state.connected_audio;
+
             // Ignore other people's AirPods, even when they are the same model.
-            match self.pod_tracker.check(update.address, &rep, Instant::now()) {
+            match self
+                .pod_tracker
+                .check(update.address, &rep, Instant::now(), connected)
+            {
                 pod_tracker::Verdict::Rejected => continue,
                 pod_tracker::Verdict::AdoptedNew => {
                     // A different pair: don't compare its ear state with the previous one.
@@ -793,7 +806,9 @@ impl AppController {
                 self.state.left_charging = rep.left_charging;
                 self.state.right_charging = rep.right_charging;
                 self.state.case_charging = rep.case_charging;
-                self.process_ear_detection(rep.left_in_ear, rep.right_in_ear);
+                if connected {
+                    self.process_ear_detection(rep.left_in_ear, rep.right_in_ear);
+                }
             }
 
             // Check gap BEFORE updating `last_case_open_seen` so closing the case (when BLE stops
@@ -1112,6 +1127,13 @@ impl AppController {
                 .to_string();
             self.state.device_name = clean_name;
             self.state.connected_audio = paired.is_connected;
+        }
+        if self.connection_watch.is_none() {
+            self.connection_watch = win_integration::watch_airpods_connection(
+                &self.config.preferred_device_name,
+                self.main_hwnd.0 as isize,
+                WM_CONNECTION_CHANGED,
+            );
         }
 
         self.audio_endpoints = list_audio_render_endpoints();
@@ -1794,6 +1816,31 @@ unsafe extern "system" fn main_wnd_proc(
                     .and_then(|o| o.as_mut())
                 {
                     app.on_bridge_wake();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CONNECTION_CHANGED => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.refresh_audio_and_paired_status(false);
+                    if wparam.0 != 0 {
+                        // Newly connected: start ear detection from a fresh baseline, so stale
+                        // state from before the disconnect can't look like a bud being removed.
+                        // (On disconnect the state is kept, so a pending pause still completes.)
+                        app.prev_in_ear_count = None;
+                        app.pending_pause_since = None;
+                    }
+                    app.update_tray_icon_if_changed();
+                    if app.main_visible {
+                        app.ui.wake_animations(400);
+                        app.ensure_anim_timer();
+                    }
                 }
             });
             LRESULT(0)
