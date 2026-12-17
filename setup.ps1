@@ -106,13 +106,13 @@ if (Test-Path $cargoToml) {
     try {
         # Stop running instance if updating
         Get-Process -Name "airpods-control" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$ErrorActionPreference = "Continue"
-& cargo build --release --target $targetTriple
-$buildExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-if ($buildExit -ne 0) {
-    throw "cargo build failed with exit code $buildExit"
-}
+        $ErrorActionPreference = "Continue"
+        & cargo build --release --target $targetTriple
+        $buildExit = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($buildExit -ne 0) {
+            throw "cargo build failed with exit code $buildExit"
+        }
 
         # Ensure running instances are stopped right before overwriting binaries
         Get-Process -Name "airpods-control" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
