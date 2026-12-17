@@ -91,20 +91,7 @@ impl AppConfig {
     pub fn is_startup_registered() -> bool {
         #[cfg(target_os = "windows")]
         {
-            use std::os::windows::process::CommandExt;
-            use std::process::Command;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            Command::new("reg")
-                .args([
-                    "query",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "PodsControl",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
+            startup::read_value().is_some()
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -123,38 +110,103 @@ impl AppConfig {
         }
     }
 
-    /// Updates the current-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry cleanly (zero admin needed).
+    /// Updates the current-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry
+    /// through the registry API directly (no `reg.exe` child process, no admin rights).
+    ///
+    /// Refuses to register an executable that lives in a temporary folder (for example when
+    /// the exe was started straight from inside the downloaded ZIP), because Windows cleans
+    /// those folders and the login entry would then point at a file that no longer exists.
     pub fn sync_startup_registry(&self) {
         #[cfg(target_os = "windows")]
         {
-            use std::os::windows::process::CommandExt;
-            use std::process::Command;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
             if self.run_on_startup {
                 if let Ok(exe) = std::env::current_exe() {
+                    if is_temporary_location(&exe) {
+                        return;
+                    }
                     let val = format!("\"{}\" --minimized", exe.display());
-                    let _ = Command::new("reg")
-                        .args([
-                            "add",
-                            run_key,
-                            "/v",
-                            "PodsControl",
-                            "/t",
-                            "REG_SZ",
-                            "/d",
-                            &val,
-                            "/f",
-                        ])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .output();
+                    if startup::read_value().as_deref() != Some(val.as_str()) {
+                        startup::write_value(&val);
+                    }
                 }
-            } else {
-                let _ = Command::new("reg")
-                    .args(["delete", run_key, "/v", "PodsControl", "/f"])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
+            } else if startup::read_value().is_some() {
+                startup::delete_value();
             }
+        }
+    }
+}
+
+/// True when `path` is inside the user's or the system's temp directory.
+pub fn is_temporary_location(path: &std::path::Path) -> bool {
+    let lower = path.to_string_lossy().to_lowercase();
+    let temp = std::env::temp_dir().to_string_lossy().to_lowercase();
+    (!temp.is_empty() && lower.starts_with(temp.trim_end_matches('\\')))
+        || lower.contains("\\appdata\\local\\temp\\")
+        || lower.contains("\\windows\\temp\\")
+}
+
+#[cfg(target_os = "windows")]
+mod startup {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SAM_FLAGS, REG_SZ,
+    };
+
+    const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const VALUE_NAME: PCWSTR = w!("PodsControl");
+
+    fn open(access: REG_SAM_FLAGS) -> Option<HKEY> {
+        let mut key = HKEY::default();
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, 0, access, &mut key) }
+            .ok()
+            .ok()?;
+        Some(key)
+    }
+
+    pub fn read_value() -> Option<String> {
+        let key = open(KEY_QUERY_VALUE)?;
+        let mut buf = [0u16; 1024];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let res = unsafe {
+            RegQueryValueExW(
+                key,
+                VALUE_NAME,
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        res.ok().ok()?;
+        let len = (size as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..len]);
+        Some(s.trim_end_matches('\0').to_string())
+    }
+
+    pub fn write_value(value: &str) {
+        let Some(key) = open(KEY_SET_VALUE) else {
+            return;
+        };
+        let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes =
+            unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+        unsafe {
+            let _ = RegSetValueExW(key, VALUE_NAME, 0, REG_SZ, Some(bytes));
+            let _ = RegCloseKey(key);
+        }
+    }
+
+    pub fn delete_value() {
+        let Some(key) = open(KEY_SET_VALUE) else {
+            return;
+        };
+        unsafe {
+            let _ = RegDeleteValueW(key, VALUE_NAME);
+            let _ = RegCloseKey(key);
         }
     }
 }
