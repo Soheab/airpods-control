@@ -965,6 +965,8 @@ impl AppController {
                 BridgeStatus::Disconnected => {
                     self.state.aap_bridge_connected = false;
                     self.aap_bridge = None;
+                    // No "stopped speaking" event will arrive any more: undo any ducking now.
+                    self.process_conversation_ducking(false);
                 }
                 BridgeStatus::Event(ev) => {
                     self.state.last_updated = Some(Instant::now());
