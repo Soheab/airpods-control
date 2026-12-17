@@ -1,8 +1,8 @@
 [package]
 name = "airpods-control"
-version = "0.2.0"
+version = "0.1.0"
 edition = "2021"
-description = "Apple Liquid Glass AirPods Controller for Windows — Ultra-Low RAM (<15MB), Zero Kernel Drivers"
+description = "Native Windows companion app for AirPods: battery, ear detection, and audio controls"
 authors = ["Soheab"]
 license = "MIT"
 
