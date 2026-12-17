@@ -73,6 +73,7 @@ const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 const TIMER_ANIM: usize = 1;
 const TIMER_VOL_SYNC: usize = 2;
+const TIMER_EAR_PAUSE: usize = 3;
 const FRAME_INTERVAL_MS: u32 = 16; // Silky 60fps DWM-synced physics, auto-killed to 0% CPU when settled!
 
 const HK_TOGGLE_UI: i32 = 101;
@@ -958,11 +959,17 @@ impl AppController {
         let stable_count = if is_decreasing {
             let delay = Duration::from_millis(self.config.remove_to_pause_delay_ms as u64);
             let since = *self.pending_pause_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= delay {
+            let elapsed = since.elapsed();
+            if elapsed >= delay {
                 self.pending_pause_since = None;
                 self.pending_in_ear = Some((in_ear_count, 2));
                 Some(in_ear_count)
             } else {
+                // Re-check when the delay ends, even if no further packet arrives.
+                let remaining = (delay - elapsed).as_millis().max(1) as u32;
+                unsafe {
+                    SetTimer(self.main_hwnd, TIMER_EAR_PAUSE, remaining + 10, None);
+                }
                 None
             }
         } else {
@@ -1445,6 +1452,18 @@ unsafe extern "system" fn main_wnd_proc(
             APP.with(|cell| {
                 if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
                     app.on_anim_tick();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_EAR_PAUSE => {
+            let _ = KillTimer(hwnd, TIMER_EAR_PAUSE);
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                    if app.pending_pause_since.is_some() {
+                        let (l, r) = (app.state.left_in_ear, app.state.right_in_ear);
+                        app.process_ear_detection(l, r);
+                    }
                 }
             });
             LRESULT(0)
