@@ -57,13 +57,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMenu,
     KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenu,
-    TranslateMessage, CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW,
-    MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT,
-    WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL,
+    IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -488,7 +488,8 @@ impl AppController {
         let new_big = create_taskbar_hicon(lowest, self.state.connected_audio, charging);
         unsafe {
             if let Some(big) = new_big {
-                let _ = PostMessageW(
+                // Synchronous, so the window has switched icons before the old one is destroyed.
+                let _ = SendMessageW(
                     self.main_hwnd,
                     WM_SETICON,
                     WPARAM(ICON_BIG as usize),
@@ -496,7 +497,8 @@ impl AppController {
                 );
             }
             if let Some(small) = new_icon {
-                let _ = PostMessageW(
+                // Synchronous, so the window has switched icons before the old one is destroyed.
+                let _ = SendMessageW(
                     self.main_hwnd,
                     WM_SETICON,
                     WPARAM(ICON_SMALL as usize),
