@@ -509,7 +509,6 @@ impl DeviceInfo {
 }
 
 pub mod aap_packets {
-    use super::ListeningMode;
 
     /// Initial AAP L2CAP handshake packet.
     pub const HANDSHAKE: [u8; 16] = [
@@ -531,19 +530,6 @@ pub mod aap_packets {
         [
             0x04, 0x00, 0x04, 0x00, 0x09, 0x00, id, data[0], data[1], data[2], data[3],
         ]
-    }
-
-    /// Switches ANC / Transparency / Adaptive / Off.
-    pub fn set_listening_mode(mode: ListeningMode) -> [u8; 11] {
-        control(super::control::LISTENING_MODE, [mode as u8, 0, 0, 0])
-    }
-
-    /// Turns Conversation Awareness on or off.
-    pub fn set_conversation_awareness(enabled: bool) -> [u8; 11] {
-        control(
-            super::control::CONVERSATION_AWARENESS,
-            [super::control::flag_byte(enabled), 0, 0, 0],
-        )
     }
 }
 
@@ -696,7 +682,10 @@ mod tests {
             }
         );
 
-        let anc_pkt = aap_packets::set_listening_mode(ListeningMode::Adaptive);
+        let anc_pkt = aap_packets::control(
+            control::LISTENING_MODE,
+            [ListeningMode::Adaptive as u8, 0, 0, 0],
+        );
         assert_eq!(
             anc_pkt,
             [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x0D, 0x04, 0x00, 0x00, 0x00]
@@ -710,7 +699,10 @@ mod tests {
     #[test]
     fn builds_control_packets() {
         assert_eq!(
-            aap_packets::set_conversation_awareness(false),
+            aap_packets::control(
+                control::CONVERSATION_AWARENESS,
+                [control::flag_byte(false), 0, 0, 0]
+            ),
             [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x28, 0x02, 0x00, 0x00, 0x00]
         );
         assert_eq!(

@@ -6,7 +6,7 @@
 //!
 //! Both backends post zero-polling Win32 wakeups (`PostMessageW`) whenever an AAP event arrives.
 
-use crate::protocol::{aap_packets, parse_aap_packet, AapEvent, ListeningMode};
+use crate::protocol::{aap_packets, control, parse_aap_packet, AapEvent, ListeningMode};
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
@@ -37,8 +37,8 @@ pub const LOCAL_AAP_PIPE_NAME: &str = r"\\.\pipe\PodsControlAap";
 
 #[derive(Debug, Clone)]
 pub enum BridgeCommand {
-    SetListeningMode(ListeningMode),
-    SetConversationAwareness(bool),
+    /// Set AAP control `id` (see `protocol::control`) to `data`.
+    SetControl(u8, [u8; 4]),
     Disconnect,
 }
 
@@ -241,13 +241,19 @@ impl AapSerialBridge {
     }
 
     pub fn set_listening_mode(&self, mode: ListeningMode) {
-        let _ = self.cmd_tx.send(BridgeCommand::SetListeningMode(mode));
+        self.set_control(control::LISTENING_MODE, [mode as u8, 0, 0, 0]);
     }
 
     pub fn set_conversation_awareness(&self, enabled: bool) {
-        let _ = self
-            .cmd_tx
-            .send(BridgeCommand::SetConversationAwareness(enabled));
+        self.set_control(
+            control::CONVERSATION_AWARENESS,
+            [control::flag_byte(enabled), 0, 0, 0],
+        );
+    }
+
+    /// Sets any AAP control setting.
+    pub fn set_control(&self, id: u8, data: [u8; 4]) {
+        let _ = self.cmd_tx.send(BridgeCommand::SetControl(id, data));
     }
 
     pub fn disconnect(&self) {
@@ -351,14 +357,8 @@ fn run_magicaap_worker(
     loop {
         // 1. Dispatch outgoing ANC / Conversation Awareness commands
         match cmd_rx.try_recv() {
-            Ok(BridgeCommand::SetListeningMode(mode)) => {
-                let pkt = aap_packets::set_listening_mode(mode);
-                if !write_overlapped(handle, &pkt) {
-                    break;
-                }
-            }
-            Ok(BridgeCommand::SetConversationAwareness(enabled)) => {
-                let pkt = aap_packets::set_conversation_awareness(enabled);
+            Ok(BridgeCommand::SetControl(id, data)) => {
+                let pkt = aap_packets::control(id, data);
                 if !write_overlapped(handle, &pkt) {
                     break;
                 }
@@ -456,14 +456,8 @@ fn run_serial_worker(
 
     loop {
         match cmd_rx.try_recv() {
-            Ok(BridgeCommand::SetListeningMode(mode)) => {
-                let pkt = aap_packets::set_listening_mode(mode);
-                if write_framed(&mut *port, &pkt).is_err() {
-                    break;
-                }
-            }
-            Ok(BridgeCommand::SetConversationAwareness(enabled)) => {
-                let pkt = aap_packets::set_conversation_awareness(enabled);
+            Ok(BridgeCommand::SetControl(id, data)) => {
+                let pkt = aap_packets::control(id, data);
                 if write_framed(&mut *port, &pkt).is_err() {
                     break;
                 }
