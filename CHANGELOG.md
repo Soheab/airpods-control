@@ -2,6 +2,23 @@
 
 All notable changes to PodsControl are documented here.
 
+## [Unreleased]
+
+### Added
+- **Check for Updates** in the tray menu, an update check at launch, and `update.ps1` for one-step updates (also included in the release ZIP).
+- Icon and version information in the executable on every toolchain.
+- CI workflow running `cargo fmt`, `clippy`, and tests on pushes and pull requests.
+
+### Fixed
+- Nearby AirPods of the same model no longer pause your media or open the case popup. BLE readings are tied to the pair connected to this PC.
+- **Launch at Login** no longer registers an executable in a temp folder (for example when run straight from the ZIP), which made the app disappear after Windows cleaned the folder.
+- The remove-to-pause delay now fires even when no further Bluetooth packet arrives.
+- Memory-safety fixes in the MagicAAP bridge (misaligned buffer, cancelled I/O).
+
+### Removed
+- The automatic elevated launch of `pods-hci-proxy.exe` and the helper-script actions, which referenced files not in this repository and could trigger antivirus heuristics.
+- Unused `nusb` and `futures-lite` dependencies.
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
