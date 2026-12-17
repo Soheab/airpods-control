@@ -25,8 +25,8 @@ use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_OVERLAPPED,
     FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Device interface GUID exposed by MagicAAP (`{9eec98bb-3c54-45d4-a843-7900c4635e08}`).
@@ -375,7 +375,12 @@ fn run_magicaap_worker(
                     ..Default::default()
                 };
                 let mut bytes_read: u32 = 0;
-                match ReadFile(handle, Some(&mut chunk), Some(&mut bytes_read), Some(&mut ov)) {
+                match ReadFile(
+                    handle,
+                    Some(&mut chunk),
+                    Some(&mut bytes_read),
+                    Some(&mut ov),
+                ) {
                     Ok(()) => {
                         if bytes_read > 0 {
                             rx_buf.extend_from_slice(&chunk[..bytes_read as usize]);

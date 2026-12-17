@@ -49,7 +49,9 @@ impl SafeBleScanner {
             }
         }
         if let Ok(sig) = watcher.SignalStrengthFilter() {
-            if let Ok(pv) = PropertyValue::CreateTimeSpan(TimeSpan { Duration: 5_000_000 }) {
+            if let Ok(pv) = PropertyValue::CreateTimeSpan(TimeSpan {
+                Duration: 5_000_000,
+            }) {
                 if let Ok(ts_ref) = pv.cast::<IReference<TimeSpan>>() {
                     let _ = sig.SetSamplingInterval(&ts_ref); // 0.5s snappy hardware sampling throttle
                 }
@@ -80,13 +82,15 @@ impl SafeBleScanner {
                                                     {
                                                         if !matches!(
                                                             report.model,
-                                                            crate::protocol::AirPodsModel::Unknown(_)
+                                                            crate::protocol::AirPodsModel::Unknown(
+                                                                _
+                                                            )
                                                         ) && tx
-                                                                .send(BleAdvertisementUpdate {
-                                                                    rssi,
-                                                                    report,
-                                                                })
-                                                                .is_ok()
+                                                            .send(BleAdvertisementUpdate {
+                                                                rssi,
+                                                                report,
+                                                            })
+                                                            .is_ok()
                                                             && notify_hwnd != 0
                                                         {
                                                             unsafe {

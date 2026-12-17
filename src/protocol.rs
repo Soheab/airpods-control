@@ -372,24 +372,13 @@ pub mod aap_packets {
     ];
 
     /// Subscribes to battery, ear-detection, ANC, and conversation notifications (`Opcode 0x000F`).
-    pub const SUBSCRIBE_NOTIFICATIONS: [u8; 10] = [
-        0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFE, 0xFF,
-    ];
+    pub const SUBSCRIBE_NOTIFICATIONS: [u8; 10] =
+        [0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFE, 0xFF];
 
     /// Builds an AAP Control packet (`Opcode 0x0009`, ID `0x0D`) to switch ANC / Transparency / Adaptive / Off.
     pub fn set_listening_mode(mode: ListeningMode) -> [u8; 11] {
         [
-            0x04,
-            0x00,
-            0x04,
-            0x00,
-            0x09,
-            0x00,
-            0x0D,
-            mode as u8,
-            0x00,
-            0x00,
-            0x00,
+            0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x0D, mode as u8, 0x00, 0x00, 0x00,
         ]
     }
 
@@ -473,7 +462,9 @@ pub fn parse_aap_packet(packet: &[u8]) -> Option<AapEvent> {
             }
             let stage = body[3];
             // 0x01 / 0x02 = user speaking (duck volume), >= 0x03 = ended (restore volume)
-            Some(AapEvent::ConversationSpeaking(stage == 0x01 || stage == 0x02))
+            Some(AapEvent::ConversationSpeaking(
+                stage == 0x01 || stage == 0x02,
+            ))
         }
         _ => None,
     }

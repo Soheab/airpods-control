@@ -4,9 +4,7 @@
 //! cursor-reactive specular glass cards, interactive Control Center Bento tiles, and tactile capsule sliders.
 
 use crate::config::AppConfig;
-use crate::d2d_canvas::{
-    col, lerp_col, pt, AlignH, D2DPainter, RectF, Spring, TextStyle,
-};
+use crate::d2d_canvas::{col, lerp_col, pt, AlignH, D2DPainter, RectF, Spring, TextStyle};
 use crate::protocol::{AirPodsState, ListeningMode};
 use crate::win_integration::AudioEndpointInfo;
 use std::time::{Duration, Instant};
@@ -120,8 +118,16 @@ impl LiquidUiState {
             bento_ear: Spring::bouncy(if cfg.auto_ear_detection { 1.0 } else { 0.0 }),
             bento_popup: Spring::bouncy(if cfg.show_case_popup { 1.0 } else { 0.0 }),
             sw_startup: Spring::bouncy(if cfg.run_on_startup { 1.0 } else { 0.0 }),
-            sw_autoroute: Spring::bouncy(if cfg.auto_switch_audio_output { 1.0 } else { 0.0 }),
-            sw_lowbat: Spring::bouncy(if cfg.low_battery_notifications { 1.0 } else { 0.0 }),
+            sw_autoroute: Spring::bouncy(if cfg.auto_switch_audio_output {
+                1.0
+            } else {
+                0.0
+            }),
+            sw_lowbat: Spring::bouncy(if cfg.low_battery_notifications {
+                1.0
+            } else {
+                0.0
+            }),
             sw_conv: Spring::bouncy(0.0),
             hover_cta: Spring::new(0.0),
             lid_open: Spring::bouncy(0.0),
@@ -187,11 +193,21 @@ impl LiquidUiState {
         self.sw_startup
             .set_target(if cfg.run_on_startup { 1.0 } else { 0.0 });
         self.sw_autoroute
-            .set_target(if cfg.auto_switch_audio_output { 1.0 } else { 0.0 });
-        self.sw_lowbat
-            .set_target(if cfg.low_battery_notifications { 1.0 } else { 0.0 });
-        self.sw_conv
-            .set_target(if state.conversation_awareness { 1.0 } else { 0.0 });
+            .set_target(if cfg.auto_switch_audio_output {
+                1.0
+            } else {
+                0.0
+            });
+        self.sw_lowbat.set_target(if cfg.low_battery_notifications {
+            1.0
+        } else {
+            0.0
+        });
+        self.sw_conv.set_target(if state.conversation_awareness {
+            1.0
+        } else {
+            0.0
+        });
 
         // Physically accurate 3D case lid & AirPods docking targets:
         // - Lid opens smoothly ONLY when the physical case lid is open (`state.case_lid_open`).
@@ -612,7 +628,10 @@ impl LiquidUiState {
         );
 
         let status_label = if state.connected_audio {
-            format!("{}  •  CONNECTED", state.model.display_name().to_uppercase())
+            format!(
+                "{}  •  CONNECTED",
+                state.model.display_name().to_uppercase()
+            )
         } else if state.last_updated.is_some() {
             format!("{}  •  NEARBY", state.model.display_name().to_uppercase())
         } else {
@@ -851,106 +870,111 @@ impl LiquidUiState {
 
         // 2. Apple Control Center Noise Control Pod (hidden while in pure passive BLE mode)
         if state.aap_bridge_connected {
-        let anc_card = RectF::new(14.0, 320.0, MAIN_W - 28.0, 84.0);
-        p.draw_liquid_card(anc_card, 18.0, self.mouse, 0.0, None);
-        p.text(
-            "Noise Control",
-            RectF::new(anc_card.x + 14.0, anc_card.y + 8.0, 140.0, 18.0),
-            TextStyle::CardHeader,
-            TXT_PRIMARY,
-            AlignH::Left,
-            false,
-        );
-
-        let badge_txt = if state.aap_bridge_connected {
-            "LIVE AAP"
-        } else {
-            "STEM SQUEEZE"
-        };
-        let badge_col = if state.aap_bridge_connected {
-            IOS_GREEN
-        } else {
-            IOS_CYAN
-        };
-        let badge_r = RectF::new(anc_card.right() - 96.0, anc_card.y + 8.0, 82.0, 18.0);
-        p.fill_solid_round(
-            badge_r,
-            9.0,
-            D2D1_COLOR_F {
-                a: 0.16,
-                ..badge_col
-            },
-        );
-        p.stroke_solid_round(
-            badge_r,
-            9.0,
-            D2D1_COLOR_F {
-                a: 0.45,
-                ..badge_col
-            },
-            0.9,
-        );
-        p.text(
-            badge_txt,
-            badge_r,
-            TextStyle::MicroCaps,
-            badge_col,
-            AlignH::Center,
-            false,
-        );
-
-        // 4-Column Mode Selector Strip
-        let strip = RectF::new(24.0, 350.0, MAIN_W - 48.0, 46.0);
-        p.fill_solid_round(strip, 13.0, col(8, 10, 18, 0.44));
-        let strip_in = strip.inset(2.5);
-        let cell_w = strip_in.w / 4.0;
-        let lens_r = RectF::new(
-            strip_in.x + self.anc_pill.pos.clamp(-0.1, 3.1) * cell_w,
-            strip_in.y,
-            cell_w,
-            strip_in.h,
-        );
-        p.fill_solid_round(
-            lens_r,
-            10.5,
-            if state.aap_bridge_connected {
-                col(10, 132, 255, 0.85)
-            } else {
-                col(255, 255, 255, 0.13)
-            },
-        );
-        p.stroke_solid_round(lens_r, 10.5, col(255, 255, 255, 0.32), 0.9);
-
-        let modes = [
-            (ListeningMode::NoiseCancellation, "ANC"),
-            (ListeningMode::Adaptive, "Adaptive"),
-            (ListeningMode::Transparency, "Transp."),
-            (ListeningMode::Off, "Off"),
-        ];
-        for (i, (m, label)) in modes.iter().enumerate() {
-            let cell = RectF::new(strip_in.x + (i as f32) * cell_w, strip_in.y, cell_w, strip_in.h);
-            let sel = state.listening_mode == *m;
-            let ic_col = if sel {
-                TXT_PRIMARY
-            } else if state.aap_bridge_connected {
-                TXT_SECONDARY
-            } else {
-                TXT_MUTED
-            };
-            p.icon_listening_mode(*m, cell.cx(), cell.y + 14.0, 8.2, ic_col);
+            let anc_card = RectF::new(14.0, 320.0, MAIN_W - 28.0, 84.0);
+            p.draw_liquid_card(anc_card, 18.0, self.mouse, 0.0, None);
             p.text(
-                label,
-                RectF::new(cell.x, cell.y + 24.0, cell.w, 16.0),
-                if sel {
-                    TextStyle::CaptionMedium
-                } else {
-                    TextStyle::CaptionMuted
+                "Noise Control",
+                RectF::new(anc_card.x + 14.0, anc_card.y + 8.0, 140.0, 18.0),
+                TextStyle::CardHeader,
+                TXT_PRIMARY,
+                AlignH::Left,
+                false,
+            );
+
+            let badge_txt = if state.aap_bridge_connected {
+                "LIVE AAP"
+            } else {
+                "STEM SQUEEZE"
+            };
+            let badge_col = if state.aap_bridge_connected {
+                IOS_GREEN
+            } else {
+                IOS_CYAN
+            };
+            let badge_r = RectF::new(anc_card.right() - 96.0, anc_card.y + 8.0, 82.0, 18.0);
+            p.fill_solid_round(
+                badge_r,
+                9.0,
+                D2D1_COLOR_F {
+                    a: 0.16,
+                    ..badge_col
                 },
-                ic_col,
+            );
+            p.stroke_solid_round(
+                badge_r,
+                9.0,
+                D2D1_COLOR_F {
+                    a: 0.45,
+                    ..badge_col
+                },
+                0.9,
+            );
+            p.text(
+                badge_txt,
+                badge_r,
+                TextStyle::MicroCaps,
+                badge_col,
                 AlignH::Center,
                 false,
             );
-        }
+
+            // 4-Column Mode Selector Strip
+            let strip = RectF::new(24.0, 350.0, MAIN_W - 48.0, 46.0);
+            p.fill_solid_round(strip, 13.0, col(8, 10, 18, 0.44));
+            let strip_in = strip.inset(2.5);
+            let cell_w = strip_in.w / 4.0;
+            let lens_r = RectF::new(
+                strip_in.x + self.anc_pill.pos.clamp(-0.1, 3.1) * cell_w,
+                strip_in.y,
+                cell_w,
+                strip_in.h,
+            );
+            p.fill_solid_round(
+                lens_r,
+                10.5,
+                if state.aap_bridge_connected {
+                    col(10, 132, 255, 0.85)
+                } else {
+                    col(255, 255, 255, 0.13)
+                },
+            );
+            p.stroke_solid_round(lens_r, 10.5, col(255, 255, 255, 0.32), 0.9);
+
+            let modes = [
+                (ListeningMode::NoiseCancellation, "ANC"),
+                (ListeningMode::Adaptive, "Adaptive"),
+                (ListeningMode::Transparency, "Transp."),
+                (ListeningMode::Off, "Off"),
+            ];
+            for (i, (m, label)) in modes.iter().enumerate() {
+                let cell = RectF::new(
+                    strip_in.x + (i as f32) * cell_w,
+                    strip_in.y,
+                    cell_w,
+                    strip_in.h,
+                );
+                let sel = state.listening_mode == *m;
+                let ic_col = if sel {
+                    TXT_PRIMARY
+                } else if state.aap_bridge_connected {
+                    TXT_SECONDARY
+                } else {
+                    TXT_MUTED
+                };
+                p.icon_listening_mode(*m, cell.cx(), cell.y + 14.0, 8.2, ic_col);
+                p.text(
+                    label,
+                    RectF::new(cell.x, cell.y + 24.0, cell.w, 16.0),
+                    if sel {
+                        TextStyle::CaptionMedium
+                    } else {
+                        TextStyle::CaptionMuted
+                    },
+                    ic_col,
+                    AlignH::Center,
+                    false,
+                );
+            }
         }
 
         // 2. 2-Column Control Center Bento Tiles (`Ear Detection` & `Case Sheet`)
@@ -1240,7 +1264,11 @@ impl LiquidUiState {
             0.9,
         );
         p.text(
-            if state.airpods_muted { "Unmute" } else { "Mute" },
+            if state.airpods_muted {
+                "Unmute"
+            } else {
+                "Mute"
+            },
             btn_mute,
             TextStyle::CaptionMedium,
             if state.airpods_muted {
@@ -1314,10 +1342,7 @@ impl LiquidUiState {
         } else {
             for (i, ep) in endpoints.iter().take(4).enumerate() {
                 let row = RectF::new(24.0, 218.0 + (i as f32) * 52.0, MAIN_W - 48.0, 45.0);
-                let hov = self
-                    .mouse
-                    .map(|(x, y)| row.contains(x, y))
-                    .unwrap_or(false);
+                let hov = self.mouse.map(|(x, y)| row.contains(x, y)).unwrap_or(false);
 
                 let bg = if ep.is_default {
                     col(10, 132, 255, 0.24)
@@ -1391,7 +1416,10 @@ impl LiquidUiState {
             false,
         );
         let sig_txt = if state.rssi > -100 {
-            format!("Live Signal: {} dBm  •  Zero-Driver Passive Mode", state.rssi)
+            format!(
+                "Live Signal: {} dBm  •  Zero-Driver Passive Mode",
+                state.rssi
+            )
         } else {
             "Waiting for AirPods Continuity broadcast…".to_string()
         };
@@ -1428,7 +1456,14 @@ impl LiquidUiState {
             "Start quietly in tray with Windows",
             self.sw_startup.pos,
         );
-        p.line(26.0, 146.5, MAIN_W - 26.0, 146.5, col(255, 255, 255, 0.09), 1.0);
+        p.line(
+            26.0,
+            146.5,
+            MAIN_W - 26.0,
+            146.5,
+            col(255, 255, 255, 0.09),
+            1.0,
+        );
 
         self.render_ios_switch_row(
             p,
@@ -1437,7 +1472,14 @@ impl LiquidUiState {
             "Switch PC speakers & AirPods on ear",
             self.sw_autoroute.pos,
         );
-        p.line(26.0, 191.5, MAIN_W - 26.0, 191.5, col(255, 255, 255, 0.09), 1.0);
+        p.line(
+            26.0,
+            191.5,
+            MAIN_W - 26.0,
+            191.5,
+            col(255, 255, 255, 0.09),
+            1.0,
+        );
 
         self.render_ios_switch_row(
             p,
@@ -1446,7 +1488,14 @@ impl LiquidUiState {
             "Only pause when both buds are out",
             if cfg.single_airpod_mode { 1.0 } else { 0.0 },
         );
-        p.line(26.0, 236.5, MAIN_W - 26.0, 236.5, col(255, 255, 255, 0.09), 1.0);
+        p.line(
+            26.0,
+            236.5,
+            MAIN_W - 26.0,
+            236.5,
+            col(255, 255, 255, 0.09),
+            1.0,
+        );
 
         self.render_ios_switch_row(
             p,
@@ -1467,7 +1516,14 @@ impl LiquidUiState {
             "Native Windows toast notification",
             self.sw_lowbat.pos,
         );
-        p.line(26.0, 338.5, MAIN_W - 26.0, 338.5, col(255, 255, 255, 0.09), 1.0);
+        p.line(
+            26.0,
+            338.5,
+            MAIN_W - 26.0,
+            338.5,
+            col(255, 255, 255, 0.09),
+            1.0,
+        );
 
         // Slider 1: Low Battery Threshold (`label y=343, track y=364`)
         p.text(
@@ -1602,13 +1658,7 @@ impl LiquidUiState {
         p.fill_circle(knob_x, sw.cy(), 9.2, col(255, 255, 255, 1.0));
     }
 
-    fn render_capsule_slider(
-        &self,
-        p: &D2DPainter,
-        r: RectF,
-        norm: f32,
-        accent: D2D1_COLOR_F,
-    ) {
+    fn render_capsule_slider(&self, p: &D2DPainter, r: RectF, norm: f32, accent: D2D1_COLOR_F) {
         let track_h = 8.0;
         let track = RectF::new(r.x, r.cy() - track_h * 0.5, r.w, track_h);
         p.fill_solid_round(track, 4.0, col(8, 10, 18, 0.55));
@@ -1648,10 +1698,7 @@ impl LiquidUiState {
         label: &str,
         accent: Option<D2D1_COLOR_F>,
     ) {
-        let hov = self
-            .mouse
-            .map(|(x, y)| r.contains(x, y))
-            .unwrap_or(false);
+        let hov = self.mouse.map(|(x, y)| r.contains(x, y)).unwrap_or(false);
         let fill = match accent {
             Some(ac) => D2D1_COLOR_F {
                 a: if hov { 0.85 } else { 0.68 },
@@ -1709,9 +1756,7 @@ impl LiquidUiState {
         );
 
         let close_r = RectF::new(card.right() - 36.0, card.y + 12.0, 24.0, 24.0);
-        let cl_hov = mouse
-            .map(|(x, y)| close_r.contains(x, y))
-            .unwrap_or(false);
+        let cl_hov = mouse.map(|(x, y)| close_r.contains(x, y)).unwrap_or(false);
         p.fill_solid_round(
             close_r,
             12.0,

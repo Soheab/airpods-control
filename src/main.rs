@@ -206,9 +206,24 @@ unsafe fn create_app_windows() -> windows::core::Result<(HWND, HWND)> {
     let sys_menu = GetSystemMenu(main_hwnd, false);
     if !sys_menu.is_invalid() {
         let _ = AppendMenuW(sys_menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(sys_menu, MF_STRING, SYSMENU_PLAY_PAUSE, w!("Play / Pause Media"));
-        let _ = AppendMenuW(sys_menu, MF_STRING, SYSMENU_MUTE, w!("Mute / Unmute AirPods"));
-        let _ = AppendMenuW(sys_menu, MF_STRING, SYSMENU_CONNECT, w!("Switch Audio Output"));
+        let _ = AppendMenuW(
+            sys_menu,
+            MF_STRING,
+            SYSMENU_PLAY_PAUSE,
+            w!("Play / Pause Media"),
+        );
+        let _ = AppendMenuW(
+            sys_menu,
+            MF_STRING,
+            SYSMENU_MUTE,
+            w!("Mute / Unmute AirPods"),
+        );
+        let _ = AppendMenuW(
+            sys_menu,
+            MF_STRING,
+            SYSMENU_CONNECT,
+            w!("Switch Audio Output"),
+        );
     }
 
     let popup_hwnd = CreateWindowExW(
@@ -289,8 +304,7 @@ impl AppController {
         let ui = LiquidUiState::new(&config);
 
         let (ble_tx, ble_rx) = mpsc::channel();
-        let ble_scanner =
-            SafeBleScanner::start(ble_tx, main_hwnd.0 as isize, WM_BLE_WAKE).ok();
+        let ble_scanner = SafeBleScanner::start(ble_tx, main_hwnd.0 as isize, WM_BLE_WAKE).ok();
 
         let (bridge_tx, bridge_rx) = mpsc::channel();
         let serial_ports = AapSerialBridge::available_ports();
@@ -399,7 +413,8 @@ impl AppController {
                 let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
                 let _ = RegisterHotKey(self.main_hwnd, HK_TOGGLE_UI, mods, 0x41); // 'A'
                 let _ = RegisterHotKey(self.main_hwnd, HK_CONNECT_AUDIO, mods, 0x43); // 'C'
-                let _ = RegisterHotKey(self.main_hwnd, HK_CYCLE_ANC, mods, 0x4E); // 'N'
+                let _ = RegisterHotKey(self.main_hwnd, HK_CYCLE_ANC, mods, 0x4E);
+                // 'N'
             }
         }
     }
@@ -432,7 +447,10 @@ impl AppController {
                     LPARAM(small.0 as isize),
                 );
             }
-            if let Some(old_big) = self.current_taskbar_hicon.replace(new_big.unwrap_or_default()) {
+            if let Some(old_big) = self
+                .current_taskbar_hicon
+                .replace(new_big.unwrap_or_default())
+            {
                 if !old_big.is_invalid() {
                     let _ = DestroyIcon(old_big);
                 }
@@ -859,13 +877,14 @@ impl AppController {
         // Ignores duplicate 200ms BLE beacons -> 0.00% CPU & zero battery drain!
         if visual_changed {
             self.check_low_battery_toast();
-            if let Some((vol, muted)) = get_airpods_volume_and_mute(&self.config.preferred_device_name)
-        {
-            self.state.airpods_volume = vol;
-            self.state.airpods_muted = muted;
-        }
+            if let Some((vol, muted)) =
+                get_airpods_volume_and_mute(&self.config.preferred_device_name)
+            {
+                self.state.airpods_volume = vol;
+                self.state.airpods_muted = muted;
+            }
 
-        self.update_tray_icon_if_changed();
+            self.update_tray_icon_if_changed();
             if self.popup_opened_at.is_some() {
                 unsafe {
                     let _ = InvalidateRect(self.popup_hwnd, None, false);
@@ -907,13 +926,14 @@ impl AppController {
                                 self.state.case_battery = None;
                             }
                             self.check_low_battery_toast();
-                            if let Some((vol, muted)) = get_airpods_volume_and_mute(&self.config.preferred_device_name)
-        {
-            self.state.airpods_volume = vol;
-            self.state.airpods_muted = muted;
-        }
+                            if let Some((vol, muted)) =
+                                get_airpods_volume_and_mute(&self.config.preferred_device_name)
+                            {
+                                self.state.airpods_volume = vol;
+                                self.state.airpods_muted = muted;
+                            }
 
-        self.update_tray_icon_if_changed();
+                            self.update_tray_icon_if_changed();
                         }
                         AapEvent::EarDetection {
                             primary_in_ear,
@@ -1131,10 +1151,7 @@ impl AppController {
                 self.audio_endpoints = list_audio_render_endpoints();
                 self.state.is_default_output = true;
             }
-            if self.config.show_case_popup
-                && !self.main_visible
-                && self.popup_opened_at.is_none()
-            {
+            if self.config.show_case_popup && !self.main_visible && self.popup_opened_at.is_none() {
                 self.trigger_case_popup(true);
             }
         }
@@ -1442,7 +1459,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.paint_main();
                 }
             });
@@ -1450,7 +1472,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_TIMER if wparam.0 == TIMER_ANIM => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.on_anim_tick();
                 }
             });
@@ -1459,7 +1486,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TIMER if wparam.0 == TIMER_EAR_PAUSE => {
             let _ = KillTimer(hwnd, TIMER_EAR_PAUSE);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if app.pending_pause_since.is_some() {
                         let (l, r) = (app.state.left_in_ear, app.state.right_in_ear);
                         app.process_ear_detection(l, r);
@@ -1470,10 +1502,16 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_TIMER if wparam.0 == TIMER_VOL_SYNC => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if !app.main_visible {
                         let _ = KillTimer(app.main_hwnd, TIMER_VOL_SYNC);
-                    } else if app.ui.active_tab == ui::ActiveTab::AudioOutput && !app.ui.mouse_down {
+                    } else if app.ui.active_tab == ui::ActiveTab::AudioOutput && !app.ui.mouse_down
+                    {
                         let mut changed = false;
                         if let Some((vol, muted)) =
                             get_airpods_volume_and_mute(&app.config.preferred_device_name)
@@ -1502,7 +1540,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_MOUSEMOVE => {
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if !app.tracking_mouse_main {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1525,7 +1568,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_MOUSELEAVE_MSG => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.tracking_mouse_main = false;
                     app.ui.on_mouse_leave();
                     app.ensure_anim_timer();
@@ -1537,7 +1585,12 @@ unsafe extern "system" fn main_wnd_proc(
             let _ = SetCapture(hwnd);
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     let mut actions = Vec::new();
                     let endpoints = app.audio_endpoints.clone();
                     let ports = app.serial_ports.clone();
@@ -1562,7 +1615,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.ui.on_mouse_up();
                 }
             });
@@ -1571,7 +1629,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TRAYICON => {
             let event_code = (lparam.0 & 0xFFFF) as u32;
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if event_code == WM_LBUTTONUP {
                         if app.main_visible {
                             app.hide_main_flyout();
@@ -1588,7 +1651,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_HOTKEY => {
             let hk_id = wparam.0 as i32;
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     match hk_id {
                         HK_TOGGLE_UI => {
                             if app.main_visible {
@@ -1601,9 +1669,10 @@ unsafe extern "system" fn main_wnd_proc(
                             app.execute_actions(vec![UiAction::ToggleConnectAudio]);
                         }
                         HK_CYCLE_ANC if app.state.aap_bridge_connected => {
-                            let next = app.state.listening_mode.next_cycle(
-                                app.state.model.supports_adaptive_and_conversation(),
-                            );
+                            let next = app
+                                .state
+                                .listening_mode
+                                .next_cycle(app.state.model.supports_adaptive_and_conversation());
                             app.execute_actions(vec![UiAction::SetListeningMode(next)]);
                         }
                         _ => {}
@@ -1614,7 +1683,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_BLE_WAKE => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.on_ble_wake();
                 }
             });
@@ -1622,7 +1696,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_BRIDGE_WAKE => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.on_bridge_wake();
                 }
             });
@@ -1630,7 +1709,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_SHOW_EXISTING => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.show_main_flyout();
                 }
             });
@@ -1638,7 +1722,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_DPICHANGED => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.main_rt = None;
                     let _ = InvalidateRect(hwnd, None, false);
                 }
@@ -1650,7 +1739,12 @@ unsafe extern "system" fn main_wnd_proc(
             match cmd {
                 SYSMENU_PLAY_PAUSE => {
                     APP.with(|cell| {
-                        if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                        if let Some(ref mut app) = cell
+                            .try_borrow_mut()
+                            .ok()
+                            .as_deref_mut()
+                            .and_then(|o| o.as_mut())
+                        {
                             app.execute_actions(vec![UiAction::ToggleMediaPlayPause]);
                         }
                     });
@@ -1658,7 +1752,12 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 SYSMENU_MUTE => {
                     APP.with(|cell| {
-                        if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                        if let Some(ref mut app) = cell
+                            .try_borrow_mut()
+                            .ok()
+                            .as_deref_mut()
+                            .and_then(|o| o.as_mut())
+                        {
                             app.execute_actions(vec![UiAction::ToggleAirPodsMute]);
                         }
                     });
@@ -1666,7 +1765,12 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 SYSMENU_CONNECT => {
                     APP.with(|cell| {
-                        if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                        if let Some(ref mut app) = cell
+                            .try_borrow_mut()
+                            .ok()
+                            .as_deref_mut()
+                            .and_then(|o| o.as_mut())
+                        {
                             app.execute_actions(vec![UiAction::ToggleConnectAudio]);
                         }
                     });
@@ -1677,7 +1781,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_CLOSE => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.hide_main_flyout();
                 }
             });
@@ -1701,7 +1810,12 @@ unsafe extern "system" fn popup_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.paint_popup();
                 }
             });
@@ -1710,7 +1824,12 @@ unsafe extern "system" fn popup_wnd_proc(
         WM_MOUSEMOVE => {
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if !app.tracking_mouse_popup {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1728,7 +1847,12 @@ unsafe extern "system" fn popup_wnd_proc(
         }
         WM_MOUSELEAVE_MSG => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.tracking_mouse_popup = false;
                     app.popup_mouse = None;
                 }
@@ -1739,7 +1863,12 @@ unsafe extern "system" fn popup_wnd_proc(
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             let mut start_drag = false;
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     let close_btn = RectF::new(POPUP_W - 42.0, 10.0, 32.0, 32.0);
                     if close_btn.contains(mx, my) {
                         app.dismiss_case_popup(true);

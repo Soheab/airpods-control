@@ -15,8 +15,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry,
-    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_PRESENT_OPTIONS_NONE,
@@ -384,7 +384,10 @@ pub struct D2DPainter<'a> {
 
 impl<'a> D2DPainter<'a> {
     pub fn new(engine: &'a D2DEngine, rt: &'a ID2D1HwndRenderTarget) -> Self {
-        let solid_brush = unsafe { rt.CreateSolidColorBrush(&col(255, 255, 255, 1.0), None).ok() };
+        let solid_brush = unsafe {
+            rt.CreateSolidColorBrush(&col(255, 255, 255, 1.0), None)
+                .ok()
+        };
         Self {
             engine,
             rt,
@@ -478,11 +481,10 @@ impl<'a> D2DPainter<'a> {
         stops: &[D2D1_GRADIENT_STOP],
     ) {
         unsafe {
-            let Ok(coll) = self.rt.CreateGradientStopCollection(
-                stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            ) else {
+            let Ok(coll) =
+                self.rt
+                    .CreateGradientStopCollection(stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
@@ -505,11 +507,10 @@ impl<'a> D2DPainter<'a> {
         stops: &[D2D1_GRADIENT_STOP],
     ) {
         unsafe {
-            let Ok(coll) = self.rt.CreateGradientStopCollection(
-                stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            ) else {
+            let Ok(coll) =
+                self.rt
+                    .CreateGradientStopCollection(stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
@@ -756,11 +757,10 @@ impl<'a> D2DPainter<'a> {
                     color: c_end,
                 },
             ];
-            if let Ok(coll) = self.rt.CreateGradientStopCollection(
-                &stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            ) {
+            if let Ok(coll) =
+                self.rt
+                    .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            {
                 let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                     startPoint: pt(cx - radius, cy - radius),
                     endPoint: pt(cx + radius, cy + radius),
@@ -791,9 +791,7 @@ impl<'a> D2DPainter<'a> {
                 5.5,
             ),
             ListeningMode::Adaptive => (col(100, 210, 255, 0.26), col(191, 90, 242, 0.22), 9.0),
-            ListeningMode::Transparency => {
-                (col(100, 210, 255, 0.26), col(48, 209, 88, 0.20), 10.5)
-            }
+            ListeningMode::Transparency => (col(100, 210, 255, 0.26), col(48, 209, 88, 0.20), 10.5),
             ListeningMode::Off => (col(160, 168, 185, 0.10), col(120, 128, 145, 0.08), 3.0),
         };
 
@@ -857,8 +855,20 @@ impl<'a> D2DPainter<'a> {
         let r_dock = right_in_case.clamp(0.0, 1.0);
 
         // Studio Continuity Halo (brightens subtly as case opens)
-        self.fill_radial_glow(cx, cy - 2.0, 68.0, 46.0, col(10, 132, 255, 0.19 + 0.09 * lid_t));
-        self.fill_radial_glow(cx, cy - 6.0, 38.0, 28.0, col(100, 210, 255, 0.14 + 0.08 * lid_t));
+        self.fill_radial_glow(
+            cx,
+            cy - 2.0,
+            68.0,
+            46.0,
+            col(10, 132, 255, 0.19 + 0.09 * lid_t),
+        );
+        self.fill_radial_glow(
+            cx,
+            cy - 6.0,
+            38.0,
+            28.0,
+            col(100, 210, 255, 0.14 + 0.08 * lid_t),
+        );
 
         if model.is_over_ear() {
             let my = cy + bob * 0.5;
@@ -893,10 +903,22 @@ impl<'a> D2DPainter<'a> {
         // Soft floor ambient occlusion shadows (fade out when buds dock inside case!)
         self.fill_radial_glow(cx, cy + 36.0, 34.0, 5.5, col(0, 0, 0, 0.42));
         if l_dock < 0.85 {
-            self.fill_radial_glow(cx - 58.0, cy + 26.0, 14.0, 4.0, col(0, 0, 0, 0.30 * (1.0 - l_dock)));
+            self.fill_radial_glow(
+                cx - 58.0,
+                cy + 26.0,
+                14.0,
+                4.0,
+                col(0, 0, 0, 0.30 * (1.0 - l_dock)),
+            );
         }
         if r_dock < 0.85 {
-            self.fill_radial_glow(cx + 58.0, cy + 26.0, 14.0, 4.0, col(0, 0, 0, 0.30 * (1.0 - r_dock)));
+            self.fill_radial_glow(
+                cx + 58.0,
+                cy + 26.0,
+                14.0,
+                4.0,
+                col(0, 0, 0, 0.30 * (1.0 - r_dock)),
+            );
         }
 
         // 1. Center Studio-Shaded Ceramic MagSafe Case Geometry
@@ -929,7 +951,12 @@ impl<'a> D2DPainter<'a> {
         if lid_t > 0.02 {
             let lid_h = 15.0 + 7.5 * lid_t;
             let lid_top = seam_y - lid_h - 6.0 * lid_t;
-            let lid_r = RectF::new(case_r.x + 1.5 * lid_t, lid_top, case_w - 3.0 * lid_t, lid_h + 6.0);
+            let lid_r = RectF::new(
+                case_r.x + 1.5 * lid_t,
+                lid_top,
+                case_w - 3.0 * lid_t,
+                lid_h + 6.0,
+            );
             let lid_inner_stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
@@ -1162,13 +1189,7 @@ impl<'a> D2DPainter<'a> {
             1.7,
         );
         self.fill_circle(hx + dir * 2.4, hy - 0.2, 2.4, col(22, 26, 36, 0.96));
-        self.stroke_circle(
-            hx + dir * 2.4,
-            hy - 0.2,
-            2.4,
-            col(130, 142, 164, 0.65),
-            0.6,
-        );
+        self.stroke_circle(hx + dir * 2.4, hy - 0.2, 2.4, col(130, 142, 164, 0.65), 0.6);
     }
 
     fn fill_3d_pearl_sphere(&self, cx: f32, cy: f32, rx: f32, ry: f32, brightness: f32) {
@@ -1296,8 +1317,22 @@ impl<'a> D2DPainter<'a> {
     }
 
     pub fn icon_check(&self, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
-        self.line(cx - r * 0.72, cy + r * 0.05, cx - r * 0.18, cy + r * 0.60, c, 1.8);
-        self.line(cx - r * 0.18, cy + r * 0.60, cx + r * 0.80, cy - r * 0.52, c, 1.8);
+        self.line(
+            cx - r * 0.72,
+            cy + r * 0.05,
+            cx - r * 0.18,
+            cy + r * 0.60,
+            c,
+            1.8,
+        );
+        self.line(
+            cx - r * 0.18,
+            cy + r * 0.60,
+            cx + r * 0.80,
+            cy - r * 0.52,
+            c,
+            1.8,
+        );
     }
 
     pub fn icon_refresh(&self, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
@@ -1348,7 +1383,15 @@ impl<'a> D2DPainter<'a> {
         self.line(cx + s * 0.38, cy, cx + s * 0.30, cy + s * 0.28, c, 1.35);
     }
 
-    pub fn icon_equalizer(&self, cx: f32, cy: f32, s: f32, c: D2D1_COLOR_F, phase: f32, live: bool) {
+    pub fn icon_equalizer(
+        &self,
+        cx: f32,
+        cy: f32,
+        s: f32,
+        c: D2D1_COLOR_F,
+        phase: f32,
+        live: bool,
+    ) {
         let offsets = [0.0_f32, 1.7, 0.85, 2.4];
         let statics = [0.42_f32, 0.90, 0.65, 0.48];
         let step = s * 0.27;
@@ -1373,13 +1416,41 @@ impl<'a> D2DPainter<'a> {
         self.fill_circle(cx - 1.0, cy + 0.5, 1.7, c);
     }
 
-    pub fn icon_listening_mode(&self, mode: ListeningMode, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
+    pub fn icon_listening_mode(
+        &self,
+        mode: ListeningMode,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        c: D2D1_COLOR_F,
+    ) {
         match mode {
             ListeningMode::NoiseCancellation => {
                 self.fill_circle(cx, cy - r * 0.24, r * 0.30, c);
-                self.line(cx - r * 0.52, cy + r * 0.46, cx + r * 0.52, cy + r * 0.46, c, 1.6);
-                self.line(cx - r * 0.82, cy - r * 0.30, cx - r * 0.82, cy + r * 0.16, c, 1.35);
-                self.line(cx + r * 0.82, cy - r * 0.30, cx + r * 0.82, cy + r * 0.16, c, 1.35);
+                self.line(
+                    cx - r * 0.52,
+                    cy + r * 0.46,
+                    cx + r * 0.52,
+                    cy + r * 0.46,
+                    c,
+                    1.6,
+                );
+                self.line(
+                    cx - r * 0.82,
+                    cy - r * 0.30,
+                    cx - r * 0.82,
+                    cy + r * 0.16,
+                    c,
+                    1.35,
+                );
+                self.line(
+                    cx + r * 0.82,
+                    cy - r * 0.30,
+                    cx + r * 0.82,
+                    cy + r * 0.16,
+                    c,
+                    1.35,
+                );
             }
             ListeningMode::Adaptive => {
                 self.icon_sparkle(cx - r * 0.18, cy, r * 0.62, c);
@@ -1389,8 +1460,22 @@ impl<'a> D2DPainter<'a> {
             ListeningMode::Transparency => {
                 self.fill_circle(cx, cy, r * 0.22, c);
                 self.stroke_circle(cx, cy, r * 0.56, c, 1.35);
-                self.line(cx - r * 0.88, cy - r * 0.28, cx - r * 0.88, cy + r * 0.28, c, 1.3);
-                self.line(cx + r * 0.88, cy - r * 0.28, cx + r * 0.88, cy + r * 0.28, c, 1.3);
+                self.line(
+                    cx - r * 0.88,
+                    cy - r * 0.28,
+                    cx - r * 0.88,
+                    cy + r * 0.28,
+                    c,
+                    1.3,
+                );
+                self.line(
+                    cx + r * 0.88,
+                    cy - r * 0.28,
+                    cx + r * 0.88,
+                    cy + r * 0.28,
+                    c,
+                    1.3,
+                );
             }
             ListeningMode::Off => {
                 self.stroke_circle(cx, cy, r * 0.62, c, 1.5);
@@ -1400,7 +1485,14 @@ impl<'a> D2DPainter<'a> {
         }
     }
 
-    pub fn icon_signal_bars(&self, right_x: f32, cy: f32, rssi: i16, lit_c: D2D1_COLOR_F, dim_c: D2D1_COLOR_F) {
+    pub fn icon_signal_bars(
+        &self,
+        right_x: f32,
+        cy: f32,
+        rssi: i16,
+        lit_c: D2D1_COLOR_F,
+        dim_c: D2D1_COLOR_F,
+    ) {
         let lit = if rssi >= -58 {
             4
         } else if rssi >= -68 {

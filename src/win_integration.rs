@@ -11,7 +11,6 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     eCommunications, eConsole, eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
@@ -23,6 +22,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MEDIA_PLAY_PAUSE,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
 const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
@@ -57,7 +57,8 @@ pub fn pause_media_if_playing() -> bool {
             if let Ok(session) = manager.GetCurrentSession() {
                 if let Ok(info) = session.GetPlaybackInfo() {
                     if let Ok(status) = info.PlaybackStatus() {
-                        if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                        if status
+                            == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
                         {
                             if let Ok(pause_op) = session.TryPauseAsync() {
                                 if pause_op.get().unwrap_or(false) {
@@ -272,16 +273,60 @@ pub fn list_audio_render_endpoints() -> Vec<AudioEndpointInfo> {
 // Used by standard Windows audio switchers (EarTrumpet, SoundSwitch, MagicPods) in user-space.
 #[windows_core::interface("f8679f50-850a-41cf-9c72-430f290290c8")]
 unsafe trait IPolicyConfig: windows_core::IUnknown {
-    unsafe fn GetMixFormat(&self, psz_device_name: PCWSTR, pp_format: *mut *mut std::ffi::c_void) -> HRESULT;
-    unsafe fn GetDeviceFormat(&self, psz_device_name: PCWSTR, b_default: i32, pp_format: *mut *mut std::ffi::c_void) -> HRESULT;
+    unsafe fn GetMixFormat(
+        &self,
+        psz_device_name: PCWSTR,
+        pp_format: *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn GetDeviceFormat(
+        &self,
+        psz_device_name: PCWSTR,
+        b_default: i32,
+        pp_format: *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
     unsafe fn ResetDeviceFormat(&self, psz_device_name: PCWSTR) -> HRESULT;
-    unsafe fn SetDeviceFormat(&self, psz_device_name: PCWSTR, p_endpoint_format: *const std::ffi::c_void, mix_format: *const std::ffi::c_void) -> HRESULT;
-    unsafe fn GetProcessingPeriod(&self, psz_device_name: PCWSTR, b_default: i32, pmft_default_period: *mut i64, pmft_minimum_period: *mut i64) -> HRESULT;
-    unsafe fn SetProcessingPeriod(&self, psz_device_name: PCWSTR, pmft_period: *const i64) -> HRESULT;
-    unsafe fn GetShareMode(&self, psz_device_name: PCWSTR, p_mode: *mut std::ffi::c_void) -> HRESULT;
-    unsafe fn SetShareMode(&self, psz_device_name: PCWSTR, mode: *const std::ffi::c_void) -> HRESULT;
-    unsafe fn GetPropertyValue(&self, psz_device_name: PCWSTR, b_fx_store: i32, key: *const PROPERTYKEY, pv: *mut std::ffi::c_void) -> HRESULT;
-    unsafe fn SetPropertyValue(&self, psz_device_name: PCWSTR, b_fx_store: i32, key: *const PROPERTYKEY, pv: *const std::ffi::c_void) -> HRESULT;
+    unsafe fn SetDeviceFormat(
+        &self,
+        psz_device_name: PCWSTR,
+        p_endpoint_format: *const std::ffi::c_void,
+        mix_format: *const std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn GetProcessingPeriod(
+        &self,
+        psz_device_name: PCWSTR,
+        b_default: i32,
+        pmft_default_period: *mut i64,
+        pmft_minimum_period: *mut i64,
+    ) -> HRESULT;
+    unsafe fn SetProcessingPeriod(
+        &self,
+        psz_device_name: PCWSTR,
+        pmft_period: *const i64,
+    ) -> HRESULT;
+    unsafe fn GetShareMode(
+        &self,
+        psz_device_name: PCWSTR,
+        p_mode: *mut std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn SetShareMode(
+        &self,
+        psz_device_name: PCWSTR,
+        mode: *const std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn GetPropertyValue(
+        &self,
+        psz_device_name: PCWSTR,
+        b_fx_store: i32,
+        key: *const PROPERTYKEY,
+        pv: *mut std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn SetPropertyValue(
+        &self,
+        psz_device_name: PCWSTR,
+        b_fx_store: i32,
+        key: *const PROPERTYKEY,
+        pv: *const std::ffi::c_void,
+    ) -> HRESULT;
     unsafe fn SetDefaultEndpoint(&self, psz_device_name: PCWSTR, role: u32) -> HRESULT;
     unsafe fn SetEndpointVisibility(&self, psz_device_name: PCWSTR, b_visible: i32) -> HRESULT;
 }
@@ -468,9 +513,13 @@ fn open_airpods_endpoint_volume(name_filter: &str) -> Option<IAudioEndpointVolum
                 .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia))
                 .ok()?
         } else {
-            enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?
+            enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .ok()?
         };
-        device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
+        device
+            .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+            .ok()
     }
 }
 
@@ -528,9 +577,7 @@ pub fn send_low_battery_toast(title: &str, body: &str) {
                 let app_id = HSTRING::from(
                     r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe",
                 );
-                if let Ok(notifier) =
-                    ToastNotificationManager::CreateToastNotifierWithId(&app_id)
-                {
+                if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&app_id) {
                     let _ = notifier.Show(&toast);
                 }
             }
@@ -543,9 +590,9 @@ pub fn send_low_battery_toast(title: &str, body: &str) {
 pub fn apply_fluent_mica_window_style(hwnd_isize: isize, transient_acrylic: bool) {
     use windows::Win32::Foundation::{BOOL, HWND};
     use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_ROUND, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows::Win32::UI::Controls::MARGINS;
 
