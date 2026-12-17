@@ -5,11 +5,14 @@ All notable changes to PodsControl are documented here.
 ## [Unreleased]
 
 ### Added
+- **Controls** tab with AirPods settings over an AAP bridge: noise control, Adaptive noise level, press-and-hold modes, press speed and duration, Conversation Awareness, Personalized Volume, noise control with one AirPod, on-device ear detection, volume swipe, case sounds, microphone side, and firmware info. Changed settings are re-applied on every connect.
+- Shortcut to Windows spatial sound (Windows Sonic) settings.
 - **Check for Updates** in the tray menu, an update check at launch, and `update.ps1` for one-step updates (also included in the release ZIP).
 - Icon and version information in the executable on every toolchain.
 - CI workflow running `cargo fmt`, `clippy`, and tests on pushes and pull requests.
 
 ### Fixed
+- The noise control card overlapped the Ear Detection and Case Sheet tiles and couldn't be clicked; it moved to the Controls tab.
 - Nearby AirPods of the same model no longer pause your media or open the case popup. BLE readings are tied to the pair connected to this PC.
 - **Launch at Login** no longer registers an executable in a temp folder (for example when run straight from the ZIP), which made the app disappear after Windows cleaned the folder.
 - The remove-to-pause delay now fires even when no further Bluetooth packet arrives.

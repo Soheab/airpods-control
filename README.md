@@ -73,7 +73,8 @@ The script stops PodsControl and removes its Start Menu shortcut, login entry, i
 - **Battery and charging** for the left and right earbuds and the case, with a case-opening popup and configurable low-battery notifications. [BLE scanner](src/ble_scanner.rs)
 - **Automatic pause and resume** when you remove or reinsert an AirPod. Settings include a pause delay, **Single AirPod Mode** to pause only when both earbuds are out, and **Stay Paused if Manual**. [Ear detection logic](src/main.rs#L983)
 - **Windows audio controls** for volume, mute, playback, and output switching. **Auto-Route Audio** can switch between AirPods and PC speakers based on ear detection. [Windows audio integration](src/win_integration.rs)
-- **Global shortcuts** for toggling the window (`Ctrl+Alt+A`) and switching audio output (`Ctrl+Alt+C`). [Shortcut registration](src/main.rs#L430)
+- **AirPods controls** in the **Controls** tab when an AAP bridge is connected (see below): noise control and the Adaptive noise level, which modes press and hold cycles between, press speed and duration, Conversation Awareness, Personalized Volume, noise control with one AirPod, on-device ear detection, volume swipe, case sounds, microphone side, and the firmware version. Only settings your model reports are shown. Settings you change are re-applied each time the AirPods connect, because Apple devices can reset them. [Controls tab](src/ui/controls.rs)
+- **Global shortcuts** for toggling the window (`Ctrl+Alt+A`), switching audio output (`Ctrl+Alt+C`), and cycling noise control (`Ctrl+Alt+N`, with a bridge). [Shortcut registration](src/main.rs#L470)
 
 | AirPods | Audio | Settings |
 | --- | --- | --- |
@@ -84,7 +85,8 @@ The script stops PodsControl and removes its Start Menu shortcut, login entry, i
 - **Recognized models** include AirPods 1–4 (including AirPods 4 with ANC), AirPods Pro 1 and 2, AirPods Max, Powerbeats Pro, Beats Fit Pro, and Beats Studio Buds. Available readings depend on the model and the data it broadcasts. [Model IDs](src/protocol.rs#L16)
 - **Other people's AirPods** are ignored. Advertisements can't be tied to a specific pair, so PodsControl only picks up a pair while your AirPods are connected to this PC, then follows that pair by its address and battery levels. Ear detection only runs while connected.
 - **Battery and ear detection** update when the earbuds broadcast new readings. BLE battery levels are reported in 10% steps. Open the lid with an earbud inside to refresh the case reading. PodsControl retains the last case reading after you close the lid. Ear detection can lag for the second earbud.
-- **Noise Control** requires an active Apple Accessory Protocol (AAP) connection. The app can connect to an existing MagicAAP interface, a compatible local named-pipe bridge, or a configured serial bridge. Bridge software and setup are separate from the standard download and source install. [MagicAAP documentation](https://magicpods.app/magicaap/) · [AAP bridge source](src/aap_bridge.rs)
+- **AirPods controls** (noise control, press and hold, and the other settings above) require an active Apple Accessory Protocol (AAP) connection. Windows doesn't let apps open the Bluetooth channel AAP uses, so a bridge is needed. The app can connect to an existing MagicAAP interface, a compatible local named-pipe bridge, or a configured serial bridge. Bridge software and setup are separate from the standard download and source install. [MagicAAP documentation](https://magicpods.app/magicaap/) · [AAP bridge source](src/aap_bridge.rs)
+- **Spatial Audio** isn't available. Apple renders it on the iPhone, iPad or Mac using the AirPods' head tracking, and Windows has no way to do the same for other apps. Windows Sonic (Sound settings → your AirPods → Spatial sound) is the closest option, and the Controls tab links to it.
 
 ## Contributing
 
