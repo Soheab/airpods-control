@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 #[derive(Debug, Clone)]
 pub struct BleAdvertisementUpdate {
     pub rssi: i16,
+    /// Advertising (random, rotating) Bluetooth address of the sender.
+    pub address: u64,
     pub report: BleProximityReport,
 }
 
@@ -64,6 +66,7 @@ impl SafeBleScanner {
         >::new(move |_sender, args| {
             if let Some(args) = args.as_ref() {
                 let rssi = args.RawSignalStrengthInDBm().unwrap_or(-127);
+                let address = args.BluetoothAddress().unwrap_or(0);
                 if let Ok(adv) = args.Advertisement() {
                     if let Ok(mfg_list) = adv.GetManufacturerDataByCompanyId(APPLE_COMPANY_ID) {
                         let count = mfg_list.Size().unwrap_or(0);
@@ -85,6 +88,7 @@ impl SafeBleScanner {
                                                     ) && tx
                                                         .send(BleAdvertisementUpdate {
                                                             rssi,
+                                                            address,
                                                             report,
                                                         })
                                                         .is_ok()

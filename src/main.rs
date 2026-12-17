@@ -11,6 +11,7 @@ mod ble_scanner;
 mod config;
 mod d2d_canvas;
 mod icon_gen;
+mod pod_tracker;
 mod protocol;
 mod ui;
 mod updater;
@@ -293,9 +294,8 @@ struct AppController {
     prev_in_ear_count: Option<u8>,
     pending_in_ear: Option<(u8, u8)>, // (candidate_count, consecutive_hits)
     pending_pause_since: Option<Instant>,
-    /// Locks onto the closest AirPods model (e.g., Pro 2 USB-C vs Pro 2 Lightning) so other
-    /// AirPods models in the house never interfere — while still accepting both L/R buds & case!
-    locked_model: Option<(protocol::AirPodsModel, i16, Instant)>,
+    /// Filters out advertisements from other people's AirPods.
+    pod_tracker: pod_tracker::PodTracker,
     paused_by_ear_detection: std::sync::Arc<std::sync::atomic::AtomicBool>,
     low_battery_notified: bool,
     saved_pre_duck_volume: Option<f32>,
@@ -376,7 +376,7 @@ impl AppController {
             prev_in_ear_count: None,
             pending_in_ear: None,
             pending_pause_since: None,
-            locked_model: None,
+            pod_tracker: pod_tracker::PodTracker::default(),
             paused_by_ear_detection: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             low_battery_notified: false,
             saved_pre_duck_volume: None,
@@ -752,23 +752,15 @@ impl AppController {
 
             let rep = update.report;
 
-            // Lock onto the closest AirPods model (e.g. AirPods Pro 2 USB-C vs Lightning).
-            // Both of your earbuds & case share the exact same model, while another person's
-            // different AirPods model in the house is completely ignored!
-            let now = Instant::now();
-            match self.locked_model {
-                Some((m, best_rssi, _)) if m == rep.model => {
-                    self.locked_model = Some((m, best_rssi.max(update.rssi), now));
+            // Ignore other people's AirPods, even when they are the same model.
+            match self.pod_tracker.check(update.address, &rep, Instant::now()) {
+                pod_tracker::Verdict::Rejected => continue,
+                pod_tracker::Verdict::AdoptedNew => {
+                    // A different pair: don't compare its ear state with the previous one.
+                    self.prev_in_ear_count = None;
+                    self.pending_pause_since = None;
                 }
-                Some((_, best_rssi, last_seen))
-                    if now.duration_since(last_seen) < Duration::from_secs(10)
-                        && update.rssi <= best_rssi + 6 =>
-                {
-                    continue;
-                }
-                _ => {
-                    self.locked_model = Some((rep.model, update.rssi, now));
-                }
+                pod_tracker::Verdict::Accepted => {}
             }
 
             let prev_snapshot = (
