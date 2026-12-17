@@ -1,42 +1,26 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let ico_path = out_dir.join("podscontrol.ico");
-    let rc_path = out_dir.join("podscontrol.rc");
-    let res_path = out_dir.join("podscontrol.res");
 
     // 1. Generate crisp 64x64 4x4 supersampled 32-bit ARGB .ico file
     let ico_bytes = generate_ico_64x64();
     fs::write(&ico_path, &ico_bytes).expect("write podscontrol.ico");
 
-    // 2. Write Win32 resource script referencing icon ID 1
-    let rc_content = format!(
-        "1 ICON \"{}\"\n",
-        ico_path.to_string_lossy().replace('\\', "/")
-    );
-    fs::write(&rc_path, rc_content).expect("write podscontrol.rc");
-
-    // 3. Compile resource with LLVM-MinGW windres (already installed by setup.ps1)
-    let windres_candidates = ["x86_64-w64-mingw32-windres", "windres", "llvm-windres"];
-    for tool in windres_candidates {
-        if let Ok(status) = Command::new(tool)
-            .args([
-                rc_path.to_str().unwrap(),
-                "-O",
-                "coff",
-                "-o",
-                res_path.to_str().unwrap(),
-            ])
-            .status()
-        {
-            if status.success() {
-                println!("cargo:rustc-link-arg={}", res_path.display());
-                break;
-            }
+    // 2. Embed the icon (resource ID 1, used by LoadIconW) and version information.
+    //    winresource picks rc.exe on MSVC and windres on GNU toolchains.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon_with_id(ico_path.to_str().expect("utf-8 OUT_DIR"), "1")
+            .set("ProductName", "PodsControl")
+            .set("FileDescription", "PodsControl")
+            .set("OriginalFilename", "airpods-control.exe")
+            .set("LegalCopyright", "MIT License");
+        if let Err(err) = res.compile() {
+            println!("cargo:warning=Could not embed Windows resources: {err}");
         }
     }
 }
