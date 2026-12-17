@@ -2,7 +2,7 @@
 
 All notable changes to PodsControl are documented here.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-17
 
 ### Added
 - **Controls** tab with AirPods settings over an AAP bridge: noise control, Adaptive noise level, press-and-hold modes, press speed and duration, Conversation Awareness, Personalized Volume, noise control with one AirPod, on-device ear detection, volume swipe, case sounds, microphone side, and firmware info. Changed settings are re-applied on every connect. The tab only appears while a bridge is connected.
