@@ -13,6 +13,7 @@ mod d2d_canvas;
 mod icon_gen;
 mod protocol;
 mod ui;
+mod updater;
 mod win_integration;
 
 use aap_bridge::{AapSerialBridge, BridgeStatus};
@@ -49,8 +50,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
@@ -69,6 +70,7 @@ const WM_TRAYICON: u32 = WM_APP + 10;
 const WM_BLE_WAKE: u32 = WM_APP + 11;
 const WM_BRIDGE_WAKE: u32 = WM_APP + 12;
 const WM_SHOW_EXISTING: u32 = WM_APP + 13;
+const WM_UPDATE_WAKE: u32 = WM_APP + 14;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 const TIMER_ANIM: usize = 1;
@@ -86,6 +88,7 @@ const MENU_POPUP: usize = 2003;
 const MENU_QUIT: usize = 2004;
 const MENU_PLAY_PAUSE: usize = 2005;
 const MENU_MUTE: usize = 2006;
+const MENU_UPDATE: usize = 2007;
 
 // Taskbar System Menu IDs (must be < 0xF000 and aligned to 0x10 for WM_SYSCOMMAND)
 const SYSMENU_PLAY_PAUSE: usize = 0x2010;
@@ -126,6 +129,7 @@ fn main() {
     let mut controller = AppController::new(d2d, main_hwnd, popup_hwnd);
     controller.init_tray_and_hotkeys();
     controller.refresh_audio_and_paired_status(false);
+    controller.check_for_updates(false);
 
     if !start_minimized {
         controller.show_main_flyout();
@@ -272,6 +276,10 @@ struct AppController {
     aap_bridge: Option<AapSerialBridge>,
     bridge_tx: Sender<BridgeStatus>,
     bridge_rx: Receiver<BridgeStatus>,
+    update_tx: Sender<(updater::UpdateStatus, bool)>,
+    update_rx: Receiver<(updater::UpdateStatus, bool)>,
+    /// Tag of a newer release found by the last update check.
+    available_update: Option<String>,
     serial_ports: Vec<String>,
     audio_endpoints: Vec<AudioEndpointInfo>,
     last_audio_query: Instant,
@@ -307,6 +315,7 @@ impl AppController {
         let ble_scanner = SafeBleScanner::start(ble_tx, main_hwnd.0 as isize, WM_BLE_WAKE).ok();
 
         let (bridge_tx, bridge_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         let serial_ports = AapSerialBridge::available_ports();
         // Auto-detect in priority order: Protected Local HCI Proxy Pipe -> MagicAAP -> Configured COM Port
         let aap_bridge = AapSerialBridge::connect_named_pipe(
@@ -353,6 +362,9 @@ impl AppController {
             aap_bridge,
             bridge_tx,
             bridge_rx,
+            update_tx,
+            update_rx,
+            available_update: None,
             serial_ports,
             audio_endpoints: Vec::new(),
             last_audio_query: Instant::now() - Duration::from_secs(30),
@@ -1165,6 +1177,81 @@ impl AppController {
         self.update_tray_icon_if_changed();
     }
 
+    fn check_for_updates(&self, user_initiated: bool) {
+        updater::check_in_background(
+            self.update_tx.clone(),
+            self.main_hwnd.0 as isize,
+            WM_UPDATE_WAKE,
+            user_initiated,
+        );
+    }
+
+    fn on_update_wake(&mut self) {
+        while let Ok((status, user_initiated)) = self.update_rx.try_recv() {
+            match status {
+                updater::UpdateStatus::Available(tag) => {
+                    let first_notice = self.available_update.as_deref() != Some(tag.as_str());
+                    if first_notice || user_initiated {
+                        send_low_battery_toast(
+                            &format!("PodsControl {tag} is available"),
+                            "Right-click the tray icon and choose Install Update.",
+                        );
+                    }
+                    self.available_update = Some(tag);
+                }
+                updater::UpdateStatus::UpToDate => {
+                    self.available_update = None;
+                    if user_initiated {
+                        send_low_battery_toast(
+                            "PodsControl is up to date",
+                            &format!(
+                                "You have the latest version ({}).",
+                                updater::CURRENT_VERSION
+                            ),
+                        );
+                    }
+                }
+                updater::UpdateStatus::Failed => {
+                    if user_initiated {
+                        send_low_battery_toast(
+                            "Couldn't check for updates",
+                            "Check your internet connection and try again.",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Runs `update.ps1` from the install folder in a visible PowerShell window, or opens the
+    /// releases page when the script isn't there (for example a bare exe without the ZIP).
+    fn install_update(&self) {
+        let script = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("update.ps1")))
+            .filter(|p| p.exists());
+        let launched = script.is_some_and(|script| {
+            std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(script)
+                .spawn()
+                .is_ok()
+        });
+        if !launched {
+            let url = windows::core::HSTRING::from(updater::RELEASES_URL);
+            unsafe {
+                ShellExecuteW(
+                    self.main_hwnd,
+                    w!("open"),
+                    &url,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                );
+            }
+        }
+    }
+
     fn check_low_battery_toast(&mut self) {
         if !self.config.low_battery_notifications {
             return;
@@ -1376,6 +1463,11 @@ impl AppController {
                 w!("Preview Continuity Case Sheet"),
             );
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+            let update_label = match &self.available_update {
+                Some(tag) => windows::core::HSTRING::from(format!("Install Update ({tag})")),
+                None => windows::core::HSTRING::from("Check for Updates"),
+            };
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_UPDATE, &update_label);
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_QUIT, w!("Quit PodsControl"));
 
             let mut pt = POINT::default();
@@ -1399,6 +1491,13 @@ impl AppController {
                 MENU_MUTE => self.execute_actions(vec![UiAction::ToggleAirPodsMute]),
                 MENU_CONNECT => self.execute_actions(vec![UiAction::ToggleConnectAudio]),
                 MENU_POPUP => self.trigger_case_popup(true),
+                MENU_UPDATE => {
+                    if self.available_update.is_some() {
+                        self.install_update();
+                    } else {
+                        self.check_for_updates(true);
+                    }
+                }
                 MENU_QUIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -1703,6 +1802,19 @@ unsafe extern "system" fn main_wnd_proc(
                     .and_then(|o| o.as_mut())
                 {
                     app.on_bridge_wake();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_UPDATE_WAKE => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.on_update_wake();
                 }
             });
             LRESULT(0)
