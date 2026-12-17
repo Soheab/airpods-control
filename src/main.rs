@@ -987,6 +987,8 @@ impl AppController {
                 BridgeStatus::Disconnected => {
                     self.state.aap_bridge_connected = false;
                     self.aap_bridge = None;
+                    self.state.aap_settings.clear();
+                    self.state.device_info = None;
                     // No "stopped speaking" event will arrive any more: undo any ducking now.
                     self.process_conversation_ducking(false);
                 }
@@ -1037,6 +1039,12 @@ impl AppController {
                         }
                         AapEvent::ConversationSpeaking(speaking) => {
                             self.process_conversation_ducking(speaking);
+                        }
+                        AapEvent::ControlChanged { id, data } => {
+                            self.state.aap_settings.apply(id, data);
+                        }
+                        AapEvent::DeviceInfo(info) => {
+                            self.state.device_info = Some(info);
                         }
                     }
                 }
