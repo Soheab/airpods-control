@@ -21,6 +21,13 @@ if (Get-ItemProperty -Path $runKey -Name "PodsControl" -ErrorAction SilentlyCont
     Write-Host "  [OK] Removed startup registry entry" -ForegroundColor Green
 }
 
+# Remove the notification identity
+$aumidKey = "HKCU:\Software\Classes\AppUserModelId\Soheab.PodsControl"
+if (Test-Path $aumidKey) {
+    Remove-Item -Recurse -Force $aumidKey
+    Write-Host "  [OK] Removed notification registration" -ForegroundColor Green
+}
+
 # 3. Remove Start Menu shortcut
 $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\PodsControl.lnk"
 if (Test-Path $shortcut) {

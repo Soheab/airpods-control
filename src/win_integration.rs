@@ -628,8 +628,51 @@ pub fn set_airpods_mute(name_filter: &str, muted: bool) {
 // Native Windows Toast Notification & DWM Mica Backdrop Helpers
 // ============================================================================
 
-/// Sends a clean Windows native toast notification (using safe PowerShell/WinRT ToastNotifier).
-pub fn send_low_battery_toast(title: &str, body: &str) {
+/// AppUserModelID that PodsControl's notifications are shown under.
+const APP_USER_MODEL_ID: &str = "Soheab.PodsControl";
+
+/// Registers PodsControl's own notification identity for this user, so toasts show as
+/// "PodsControl" in Action Center and Settings > Notifications instead of borrowing another
+/// app's identity. Unpackaged apps register under `HKCU\Software\Classes\AppUserModelId`.
+pub fn register_notification_identity() {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    let key_path = HSTRING::from(format!(
+        "Software\\Classes\\AppUserModelId\\{APP_USER_MODEL_ID}"
+    ));
+    unsafe {
+        let mut key = HKEY::default();
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &key_path,
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        )
+        .is_ok()
+        {
+            let name: Vec<u16> = "PodsControl\0".encode_utf16().collect();
+            let bytes = std::slice::from_raw_parts(name.as_ptr() as *const u8, name.len() * 2);
+            let _ = RegSetValueExW(
+                key,
+                windows::core::w!("DisplayName"),
+                0,
+                REG_SZ,
+                Some(bytes),
+            );
+            let _ = RegCloseKey(key);
+        }
+    }
+}
+
+/// Shows a Windows toast notification under PodsControl's own identity.
+pub fn send_toast(title: &str, body: &str) {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
@@ -649,10 +692,7 @@ pub fn send_low_battery_toast(title: &str, body: &str) {
     if let Ok(doc) = XmlDocument::new() {
         if doc.LoadXml(&HSTRING::from(xml)).is_ok() {
             if let Ok(toast) = ToastNotification::CreateToastNotification(&doc) {
-                // Use standard Windows PowerShell AppUserModelID so unpackaged single-exe apps can show toasts cleanly
-                let app_id = HSTRING::from(
-                    r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe",
-                );
+                let app_id = HSTRING::from(APP_USER_MODEL_ID);
                 if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&app_id) {
                     let _ = notifier.Show(&toast);
                 }

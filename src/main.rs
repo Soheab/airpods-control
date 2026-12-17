@@ -30,10 +30,9 @@ use ui::{LiquidUiState, UiAction, MAIN_H, MAIN_W, POPUP_H, POPUP_W};
 use win_integration::{
     apply_fluent_mica_window_style, connect_and_switch_to_airpods, get_airpods_volume_and_mute,
     get_master_volume, is_media_playing, list_audio_render_endpoints, pause_media_if_playing,
-    query_paired_airpods, resume_media_if_paused, send_low_battery_toast, set_airpods_mute,
-    set_airpods_volume, set_default_audio_endpoint, set_master_volume,
-    switch_to_non_airpods_output, toggle_media_play_pause, trim_process_working_set,
-    AudioEndpointInfo,
+    query_paired_airpods, resume_media_if_paused, send_toast, set_airpods_mute, set_airpods_volume,
+    set_default_audio_endpoint, set_master_volume, switch_to_non_airpods_output,
+    toggle_media_play_pause, trim_process_working_set, AudioEndpointInfo,
 };
 
 use windows::core::{w, PCWSTR};
@@ -152,6 +151,7 @@ fn main() {
     let mut controller = AppController::new(d2d, main_hwnd, popup_hwnd);
     controller.init_tray_and_hotkeys();
     controller.refresh_audio_and_paired_status(false);
+    win_integration::register_notification_identity();
     controller.check_for_updates(false);
 
     if !start_minimized {
@@ -1254,7 +1254,7 @@ impl AppController {
                 updater::UpdateStatus::Available(tag) => {
                     let first_notice = self.available_update.as_deref() != Some(tag.as_str());
                     if first_notice || user_initiated {
-                        send_low_battery_toast(
+                        send_toast(
                             &format!("PodsControl {tag} is available"),
                             "Right-click the tray icon and choose Install Update.",
                         );
@@ -1264,7 +1264,7 @@ impl AppController {
                 updater::UpdateStatus::UpToDate => {
                     self.available_update = None;
                     if user_initiated {
-                        send_low_battery_toast(
+                        send_toast(
                             "PodsControl is up to date",
                             &format!(
                                 "You have the latest version ({}).",
@@ -1275,7 +1275,7 @@ impl AppController {
                 }
                 updater::UpdateStatus::Failed => {
                     if user_initiated {
-                        send_low_battery_toast(
+                        send_toast(
                             "Couldn't check for updates",
                             "Check your internet connection and try again.",
                         );
@@ -1325,10 +1325,7 @@ impl AppController {
                     self.low_battery_notified = true;
                     let title = format!("{} Battery Low ({}%)", self.state.device_name, lowest);
                     std::thread::spawn(move || {
-                        send_low_battery_toast(
-                            &title,
-                            "Place your AirPods in the charging case soon.",
-                        );
+                        send_toast(&title, "Place your AirPods in the charging case soon.");
                     });
                 }
             } else if lowest > self.config.low_battery_threshold + 5 {
