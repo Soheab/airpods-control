@@ -14,6 +14,13 @@ All notable changes to PodsControl are documented here.
 - **Launch at Login** no longer registers an executable in a temp folder (for example when run straight from the ZIP), which made the app disappear after Windows cleaned the folder.
 - The remove-to-pause delay now fires even when no further Bluetooth packet arrives.
 - Memory-safety fixes in the MagicAAP bridge (misaligned buffer, cancelled I/O).
+- The tray icon comes back after Explorer restarts.
+- Bluetooth scanning restarts by itself after Bluetooth is turned off and on, or the PC wakes from sleep.
+- Settings are no longer all reset when the config file is missing a field; an unreadable config is kept as `config.json.bak`.
+- The minimum signal strength setting now takes effect below -68 dBm.
+- Two launches at once can no longer start two copies.
+- Notifications show as PodsControl instead of Windows PowerShell.
+- With an AAP bridge, ear detection maps to the correct bud, the case battery stays visible, and ducked volume is restored if the bridge disconnects.
 
 ### Removed
 - The automatic elevated launch of `pods-hci-proxy.exe` and the helper-script actions, which referenced files not in this repository and could trigger antivirus heuristics.
