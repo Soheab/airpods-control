@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 const STALE_AFTER: Duration = Duration::from_secs(30);
 /// Largest battery difference still treated as "the same bud" (BLE reports 10% steps).
 const BATTERY_TOLERANCE: u8 = 10;
+/// Fastest a bud charges in the case, in percentage points per minute, with margin
+/// (AirPods charge roughly 0 to 100% in about an hour, fastest when nearly empty).
+const MAX_CHARGE_PER_MINUTE: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -34,6 +37,8 @@ struct Tracked {
     left: Option<u8>,
     right: Option<u8>,
     case: Option<u8>,
+    left_charging: bool,
+    right_charging: bool,
     last_accepted: Instant,
 }
 
@@ -49,19 +54,59 @@ fn close(a: Option<u8>, b: Option<u8>) -> Option<bool> {
     }
 }
 
+/// Like [`close`], but for a bud that was charging when last seen and still is: its level may
+/// have risen since then, by at most what it could charge in `elapsed`.
+fn close_or_charged(
+    old: Option<u8>,
+    new: Option<u8>,
+    charging: bool,
+    elapsed: Duration,
+) -> Option<bool> {
+    if !charging {
+        return close(old, new);
+    }
+    let (old, new) = (old?, new?);
+    let max_gain = (elapsed.as_secs_f32() / 60.0 * MAX_CHARGE_PER_MINUTE).min(100.0) as u8;
+    Some(
+        new.saturating_add(BATTERY_TOLERANCE) >= old
+            && new
+                <= old
+                    .saturating_add(BATTERY_TOLERANCE)
+                    .saturating_add(max_gain),
+    )
+}
+
 impl PodTracker {
-    fn is_same_pair(t: &Tracked, address: u64, report: &BleProximityReport) -> bool {
+    fn is_same_pair(t: &Tracked, address: u64, report: &BleProximityReport, now: Instant) -> bool {
         if t.model != report.model {
             return false;
         }
         if t.address == address {
             return true;
         }
-        // Same model, different address: only an address rotation if the batteries match.
+        // Same model, different address: only an address rotation if the batteries match,
+        // allowing for buds that kept charging in the case while we didn't hear from them.
+        let elapsed = now.saturating_duration_since(t.last_accepted);
+        let buds_charging = t.left_charging || t.right_charging;
         let checks = [
-            close(t.left, report.left_battery),
-            close(t.right, report.right_battery),
-            close(t.case, report.case_battery),
+            close_or_charged(
+                t.left,
+                report.left_battery,
+                t.left_charging && report.left_charging,
+                elapsed,
+            ),
+            close_or_charged(
+                t.right,
+                report.right_battery,
+                t.right_charging && report.right_charging,
+                elapsed,
+            ),
+            // The case drains while it charges the buds, so its level says little then.
+            if buds_charging {
+                None
+            } else {
+                close(t.case, report.case_battery)
+            },
         ];
         let compared = checks.iter().filter(|c| c.is_some()).count();
         compared > 0 && checks.iter().all(|c| c.unwrap_or(true))
@@ -77,7 +122,7 @@ impl PodTracker {
         allow_adopt: bool,
     ) -> Verdict {
         let verdict = match &self.tracked {
-            Some(t) if Self::is_same_pair(t, address, report) => Verdict::Accepted,
+            Some(t) if Self::is_same_pair(t, address, report, now) => Verdict::Accepted,
             Some(t) if allow_adopt && now.duration_since(t.last_accepted) >= STALE_AFTER => {
                 Verdict::AdoptedNew
             }
@@ -98,6 +143,8 @@ impl PodTracker {
                 } else {
                     None
                 }),
+                left_charging: report.left_charging,
+                right_charging: report.right_charging,
                 last_accepted: now,
             });
         }
@@ -221,6 +268,53 @@ mod tests {
             t.check(6, &report(PRO2, Some(20), Some(30), Some(90)), later, false),
             Verdict::Rejected
         );
+    }
+
+    fn charging(mut r: BleProximityReport) -> BleProximityReport {
+        r.left_charging = true;
+        r.right_charging = true;
+        r.left_in_ear = false;
+        r.right_in_ear = false;
+        r
+    }
+
+    #[test]
+    fn recognises_own_pair_after_charging_in_closed_case() {
+        let mut t = PodTracker::default();
+        let start = Instant::now();
+        t.check(
+            1,
+            &charging(report(PRO2, Some(30), Some(30), Some(80))),
+            start,
+            true,
+        );
+        // An hour later the lid opens: new address, buds full, case drained.
+        let later = start + Duration::from_secs(3600);
+        let own = charging(report(PRO2, Some(100), Some(100), Some(40)));
+        assert_eq!(t.check(5, &own, later, false), Verdict::Accepted);
+    }
+
+    #[test]
+    fn charging_allowance_is_limited() {
+        let mut t = PodTracker::default();
+        let start = Instant::now();
+        t.check(
+            1,
+            &charging(report(PRO2, Some(30), Some(30), None)),
+            start,
+            true,
+        );
+        let soon = start + Duration::from_secs(120);
+        // Two minutes can't take the buds from 30% to 100%.
+        let stranger = charging(report(PRO2, Some(100), Some(100), None));
+        assert_eq!(t.check(6, &stranger, soon, false), Verdict::Rejected);
+        // Buds that aren't charging get no allowance.
+        let later = start + Duration::from_secs(3600);
+        let not_charging = report(PRO2, Some(100), Some(100), None);
+        assert_eq!(t.check(7, &not_charging, later, false), Verdict::Rejected);
+        // Charging never lowers the level.
+        let lower = charging(report(PRO2, Some(10), Some(10), None));
+        assert_eq!(t.check(8, &lower, later, false), Verdict::Rejected);
     }
 
     #[test]
