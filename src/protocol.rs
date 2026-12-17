@@ -163,6 +163,9 @@ pub struct AirPodsState {
     pub right_in_case: bool,
     pub case_lid_open: bool,
     pub lid_open_counter: u8,
+    /// Whether the left bud is the primary (the one that talks to the host). AAP ear-detection
+    /// reports primary/secondary, so this maps them to left/right. Learned from BLE.
+    pub primary_is_left: bool,
     pub rssi: i16,
     /// Connected to Windows audio stack.
     pub connected_audio: bool,
@@ -197,6 +200,7 @@ impl Default for AirPodsState {
             right_in_case: false,
             case_lid_open: false,
             lid_open_counter: 0,
+            primary_is_left: true,
             rssi: -100,
             connected_audio: false,
             is_default_output: false,
@@ -237,6 +241,9 @@ pub struct BleProximityReport {
     pub left_in_ear: bool,
     pub right_in_ear: bool,
     pub lid_open_counter: u8,
+    /// The advertising (primary) bud is the left one. In-ear bit 1 belongs to this bud and
+    /// bit 3 to the other, which is why the in-ear flags swap together with the batteries.
+    pub primary_is_left: bool,
 }
 
 /// Decodes a 4-bit BLE battery nibble (`0x0..=0xF`) to `Option<u8>` (`0..=100`).
@@ -333,6 +340,7 @@ pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
         left_in_ear,
         right_in_ear,
         lid_open_counter,
+        primary_is_left: !is_flipped,
     })
 }
 
@@ -496,6 +504,7 @@ mod tests {
         assert!(parsed.left_in_ear);
         assert!(parsed.right_in_ear);
         assert_eq!(parsed.lid_open_counter, 3);
+        assert!(parsed.primary_is_left);
     }
 
     #[test]
@@ -511,6 +520,7 @@ mod tests {
         assert_eq!(parsed.case_battery, None);
         assert!(!parsed.left_in_ear);
         assert!(parsed.right_in_ear);
+        assert!(!parsed.primary_is_left);
     }
 
     #[test]

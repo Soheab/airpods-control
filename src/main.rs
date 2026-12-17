@@ -913,6 +913,7 @@ impl AppController {
             let just_closed = self.was_case_open && !case_now_open;
             self.was_case_open = case_now_open;
             self.state.lid_open_counter = rep.lid_open_counter;
+            self.state.primary_is_left = rep.primary_is_left;
 
             if gap_elapsed && case_now_open {
                 self.popup_suppressed_until_close = false;
@@ -1000,7 +1001,12 @@ impl AppController {
                             primary_in_ear,
                             secondary_in_ear,
                         } => {
-                            self.process_ear_detection(primary_in_ear, secondary_in_ear);
+                            let (left, right) = if self.state.primary_is_left {
+                                (primary_in_ear, secondary_in_ear)
+                            } else {
+                                (secondary_in_ear, primary_in_ear)
+                            };
+                            self.process_ear_detection(left, right);
                         }
                         AapEvent::ListeningModeChanged(mode) => {
                             self.state.listening_mode = mode;

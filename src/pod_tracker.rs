@@ -126,6 +126,7 @@ mod tests {
             left_in_ear: true,
             right_in_ear: true,
             lid_open_counter: 0,
+            primary_is_left: true,
         }
     }
 
