@@ -62,9 +62,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCLBUTTONDOWN,
-    WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 10;
@@ -1471,6 +1471,17 @@ impl AppController {
                     self.ui.wake_animations(400);
                     self.ensure_anim_timer();
                 }
+                UiAction::OpenSpatialSoundSettings => unsafe {
+                    // Spatial sound (Windows Sonic) is chosen per output device from here.
+                    ShellExecuteW(
+                        self.main_hwnd,
+                        w!("open"),
+                        w!("ms-settings:sound"),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
+                },
                 UiAction::SetConversationAwareness(enabled) => {
                     self.state.conversation_awareness = enabled;
                     if let Some(ref bridge) = self.aap_bridge {
@@ -1825,6 +1836,22 @@ unsafe extern "system" fn main_wnd_proc(
                     app.ensure_anim_timer();
                     if !actions.is_empty() {
                         app.execute_actions(actions);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = (wparam.0 >> 16) as u16 as i16;
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.ui.on_mouse_wheel(delta) {
+                        let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
             });

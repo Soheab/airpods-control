@@ -7,7 +7,10 @@ use crate::config::AppConfig;
 use crate::d2d_canvas::{col, lerp_col, pt, AlignH, D2DPainter, RectF, Spring, TextStyle};
 use crate::protocol::{AirPodsState, ListeningMode};
 use crate::win_integration::AudioEndpointInfo;
+use std::cell::Cell;
 use std::time::{Duration, Instant};
+
+mod controls;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP};
 
 pub const MAIN_W: f32 = 368.0;
@@ -19,8 +22,9 @@ pub const POPUP_H: f32 = 252.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
     Overview = 0,
-    AudioOutput = 1,
-    Settings = 2,
+    Controls = 1,
+    AudioOutput = 2,
+    Settings = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +33,7 @@ enum DragSlider {
     MinRssi,
     AirPodsVolume,
     RemoveToPauseDelay,
+    AdaptiveLevel,
 }
 
 #[derive(Debug, Clone)]
@@ -43,8 +48,9 @@ pub enum UiAction {
     SetListeningMode(ListeningMode),
     SetConversationAwareness(bool),
     /// Change an AirPods setting over AAP and remember it (`protocol::control` id, value).
-    #[allow(dead_code)] // Pushed by the AirPods settings tab.
     SetAapControl(u8, [u8; 4]),
+    /// Open Windows' sound settings, where spatial sound (Windows Sonic) is chosen.
+    OpenSpatialSoundSettings,
     TriggerTestPopup,
     #[allow(dead_code)]
     CycleSerialPort,
@@ -76,6 +82,11 @@ pub struct LiquidUiState {
     pub mouse: Option<(f32, f32)>,
     pub mouse_down: bool,
     dragging_slider: Option<DragSlider>,
+    /// Controls tab scroll offset and its maximum (updated while drawing).
+    controls_scroll: Cell<f32>,
+    controls_max_scroll: Cell<f32>,
+    /// Adaptive slider track and last value sent, while it is being dragged.
+    adaptive_drag: Option<(RectF, u8)>,
 
     // Time & Adaptive 0%-Idle-CPU Animation Gate
     start_instant: Instant,
@@ -109,6 +120,9 @@ impl LiquidUiState {
             mouse: None,
             mouse_down: false,
             dragging_slider: None,
+            controls_scroll: Cell::new(0.0),
+            controls_max_scroll: Cell::new(0.0),
+            adaptive_drag: None,
             start_instant: now,
             last_step: now,
             active_anim_until: now + Duration::from_millis(1600),
@@ -274,8 +288,10 @@ impl LiquidUiState {
         // Brief 350ms refraction wakeup while moving pointer over Liquid Glass
         self.wake_animations(350);
 
-        if let Some(slider) = self.dragging_slider {
-            self.apply_slider_drag(slider, mx, cfg, actions);
+        match self.dragging_slider {
+            Some(DragSlider::AdaptiveLevel) => self.drag_adaptive(mx, actions),
+            Some(slider) => self.apply_slider_drag(slider, mx, cfg, actions),
+            None => {}
         }
     }
 
@@ -289,6 +305,7 @@ impl LiquidUiState {
     pub fn on_mouse_up(&mut self) {
         self.mouse_down = false;
         self.dragging_slider = None;
+        self.adaptive_drag = None;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -325,10 +342,11 @@ impl LiquidUiState {
         // 2. Segmented Tab Control (`x: 14, y: 58, w: 340, h: 32`)
         let seg_bar = RectF::new(14.0, 58.0, MAIN_W - 28.0, 32.0);
         if seg_bar.contains(mx, my) {
-            let idx = (((mx - seg_bar.x) / (seg_bar.w / 3.0)).floor() as usize).min(2);
+            let idx = (((mx - seg_bar.x) / (seg_bar.w / 4.0)).floor() as usize).min(3);
             let next_tab = match idx {
                 0 => ActiveTab::Overview,
-                1 => ActiveTab::AudioOutput,
+                1 => ActiveTab::Controls,
+                2 => ActiveTab::AudioOutput,
                 _ => ActiveTab::Settings,
             };
             if self.active_tab != next_tab {
@@ -380,6 +398,9 @@ impl LiquidUiState {
                     cfg.show_case_popup = !cfg.show_case_popup;
                     actions.push(UiAction::SaveConfig);
                 }
+            }
+            ActiveTab::Controls => {
+                self.controls_on_left_down(mx, my, state, actions);
             }
             ActiveTab::AudioOutput => {
                 // Play / Pause Pill (`MAIN_W - 164, 108, 62, 24`)
@@ -524,6 +545,8 @@ impl LiquidUiState {
                 let t = ((mx - r.x) / r.w).clamp(0.0, 1.0);
                 actions.push(UiAction::SetAirPodsVolume(t));
             }
+            // Handled by `drag_adaptive`, which also needs `&mut self`.
+            DragSlider::AdaptiveLevel => {}
             DragSlider::RemoveToPauseDelay => {
                 let r = Self::slider_pause_delay_rect();
                 let t = ((mx - r.x) / r.w).clamp(0.0, 1.0);
@@ -597,6 +620,7 @@ impl LiquidUiState {
         // 4. Active View Content
         match self.active_tab {
             ActiveTab::Overview => self.render_overview_tab(p, state, phase),
+            ActiveTab::Controls => self.render_controls_tab(p, state),
             ActiveTab::AudioOutput => self.render_audio_tab(p, state, endpoints, phase),
             ActiveTab::Settings => self.render_settings_tab(p, state, cfg),
         }
@@ -694,8 +718,8 @@ impl LiquidUiState {
         p.stroke_solid_round(bar, 16.0, col(255, 255, 255, 0.12), 1.0);
 
         let inner = bar.inset(3.0);
-        let seg_w = inner.w / 3.0;
-        let thumb_x = inner.x + self.tab_pill.pos.clamp(-0.1, 2.1) * seg_w;
+        let seg_w = inner.w / 4.0;
+        let thumb_x = inner.x + self.tab_pill.pos.clamp(-0.1, 3.1) * seg_w;
         let thumb = RectF::new(thumb_x, inner.y, seg_w, inner.h);
 
         let lens_stops = [
@@ -717,7 +741,7 @@ impl LiquidUiState {
         );
         p.stroke_solid_round(thumb, 13.0, col(255, 255, 255, 0.36), 1.0);
 
-        let labels = ["AirPods", "Audio", "Settings"];
+        let labels = ["AirPods", "Controls", "Audio", "Settings"];
         for (i, title) in labels.iter().enumerate() {
             let cell = RectF::new(inner.x + (i as f32) * seg_w, inner.y, seg_w, inner.h);
             let active = self.active_tab as usize == i;
@@ -870,115 +894,6 @@ impl LiquidUiState {
                 AlignH::Center,
                 false,
             );
-        }
-
-        // 2. Apple Control Center Noise Control Pod (hidden while in pure passive BLE mode)
-        if state.aap_bridge_connected {
-            let anc_card = RectF::new(14.0, 320.0, MAIN_W - 28.0, 84.0);
-            p.draw_liquid_card(anc_card, 18.0, self.mouse, 0.0, None);
-            p.text(
-                "Noise Control",
-                RectF::new(anc_card.x + 14.0, anc_card.y + 8.0, 140.0, 18.0),
-                TextStyle::CardHeader,
-                TXT_PRIMARY,
-                AlignH::Left,
-                false,
-            );
-
-            let badge_txt = if state.aap_bridge_connected {
-                "LIVE AAP"
-            } else {
-                "STEM SQUEEZE"
-            };
-            let badge_col = if state.aap_bridge_connected {
-                IOS_GREEN
-            } else {
-                IOS_CYAN
-            };
-            let badge_r = RectF::new(anc_card.right() - 96.0, anc_card.y + 8.0, 82.0, 18.0);
-            p.fill_solid_round(
-                badge_r,
-                9.0,
-                D2D1_COLOR_F {
-                    a: 0.16,
-                    ..badge_col
-                },
-            );
-            p.stroke_solid_round(
-                badge_r,
-                9.0,
-                D2D1_COLOR_F {
-                    a: 0.45,
-                    ..badge_col
-                },
-                0.9,
-            );
-            p.text(
-                badge_txt,
-                badge_r,
-                TextStyle::MicroCaps,
-                badge_col,
-                AlignH::Center,
-                false,
-            );
-
-            // 4-Column Mode Selector Strip
-            let strip = RectF::new(24.0, 350.0, MAIN_W - 48.0, 46.0);
-            p.fill_solid_round(strip, 13.0, col(8, 10, 18, 0.44));
-            let strip_in = strip.inset(2.5);
-            let cell_w = strip_in.w / 4.0;
-            let lens_r = RectF::new(
-                strip_in.x + self.anc_pill.pos.clamp(-0.1, 3.1) * cell_w,
-                strip_in.y,
-                cell_w,
-                strip_in.h,
-            );
-            p.fill_solid_round(
-                lens_r,
-                10.5,
-                if state.aap_bridge_connected {
-                    col(10, 132, 255, 0.85)
-                } else {
-                    col(255, 255, 255, 0.13)
-                },
-            );
-            p.stroke_solid_round(lens_r, 10.5, col(255, 255, 255, 0.32), 0.9);
-
-            let modes = [
-                (ListeningMode::NoiseCancellation, "ANC"),
-                (ListeningMode::Adaptive, "Adaptive"),
-                (ListeningMode::Transparency, "Transp."),
-                (ListeningMode::Off, "Off"),
-            ];
-            for (i, (m, label)) in modes.iter().enumerate() {
-                let cell = RectF::new(
-                    strip_in.x + (i as f32) * cell_w,
-                    strip_in.y,
-                    cell_w,
-                    strip_in.h,
-                );
-                let sel = state.listening_mode == *m;
-                let ic_col = if sel {
-                    TXT_PRIMARY
-                } else if state.aap_bridge_connected {
-                    TXT_SECONDARY
-                } else {
-                    TXT_MUTED
-                };
-                p.icon_listening_mode(*m, cell.cx(), cell.y + 14.0, 8.2, ic_col);
-                p.text(
-                    label,
-                    RectF::new(cell.x, cell.y + 24.0, cell.w, 16.0),
-                    if sel {
-                        TextStyle::CaptionMedium
-                    } else {
-                        TextStyle::CaptionMuted
-                    },
-                    ic_col,
-                    AlignH::Center,
-                    false,
-                );
-            }
         }
 
         // 2. 2-Column Control Center Bento Tiles (`Ear Detection` & `Case Sheet`)
@@ -1694,7 +1609,6 @@ impl LiquidUiState {
         p.fill_circle(kx, track.cy(), 7.4, col(255, 255, 255, 1.0));
     }
 
-    #[allow(dead_code)]
     fn render_small_pill(
         &self,
         p: &D2DPainter,

@@ -126,7 +126,6 @@ impl ListeningMode {
         }
     }
 
-    #[allow(dead_code)] // Used by the AirPods settings UI.
     /// Bit for this mode in the press-and-hold cycle mask ([`control::LISTENING_MODE_CYCLE`]).
     pub fn cycle_bit(&self) -> u8 {
         match self {
@@ -393,7 +392,6 @@ pub enum AapEvent {
 /// Identifiers of AAP control settings (opcode `0x0009`, first body byte).
 ///
 /// On/off settings use `0x01` for on and `0x02` for off.
-#[allow(dead_code)] // Used by the AirPods settings UI.
 pub mod control {
     /// Microphone: `0x00` automatic, `0x01` always right, `0x02` always left.
     pub const MIC_MODE: u8 = 0x01;
@@ -448,7 +446,6 @@ pub struct AapSettings {
     values: std::collections::BTreeMap<u8, [u8; 4]>,
 }
 
-#[allow(dead_code)] // Used by the AirPods settings UI.
 impl AapSettings {
     pub fn apply(&mut self, id: u8, data: [u8; 4]) {
         self.values.insert(id, data);
