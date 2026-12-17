@@ -288,6 +288,7 @@ impl LiquidUiState {
         self.dragging_slider = None;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn on_left_down(
         &mut self,
         mx: f32,

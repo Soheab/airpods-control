@@ -75,35 +75,31 @@ impl SafeBleScanner {
                                             reader.UnconsumedBufferLength().unwrap_or(0) as usize;
                                         if (9..=64).contains(&len) {
                                             let mut bytes = vec![0u8; len];
-                                            if reader.ReadBytes(&mut bytes).is_ok() {
-                                                if rssi >= -80 {
-                                                    if let Some(report) =
-                                                        parse_apple_ble_payload(&bytes)
+                                            if reader.ReadBytes(&mut bytes).is_ok() && rssi >= -80 {
+                                                if let Some(report) =
+                                                    parse_apple_ble_payload(&bytes)
+                                                {
+                                                    if !matches!(
+                                                        report.model,
+                                                        crate::protocol::AirPodsModel::Unknown(_)
+                                                    ) && tx
+                                                        .send(BleAdvertisementUpdate {
+                                                            rssi,
+                                                            report,
+                                                        })
+                                                        .is_ok()
+                                                        && notify_hwnd != 0
                                                     {
-                                                        if !matches!(
-                                                            report.model,
-                                                            crate::protocol::AirPodsModel::Unknown(
-                                                                _
-                                                            )
-                                                        ) && tx
-                                                            .send(BleAdvertisementUpdate {
-                                                                rssi,
-                                                                report,
-                                                            })
-                                                            .is_ok()
-                                                            && notify_hwnd != 0
-                                                        {
-                                                            unsafe {
-                                                                let _ = PostMessageW(
-                                                                    HWND(
-                                                                        notify_hwnd
-                                                                            as *mut std::ffi::c_void,
-                                                                    ),
-                                                                    wake_msg,
-                                                                    WPARAM(0),
-                                                                    LPARAM(0),
-                                                                );
-                                                            }
+                                                        unsafe {
+                                                            let _ = PostMessageW(
+                                                                HWND(
+                                                                    notify_hwnd
+                                                                        as *mut std::ffi::c_void,
+                                                                ),
+                                                                wake_msg,
+                                                                WPARAM(0),
+                                                                LPARAM(0),
+                                                            );
                                                         }
                                                     }
                                                 }

@@ -162,7 +162,7 @@ impl RectF {
     }
 
     #[inline]
-    pub fn to_d2d(&self) -> D2D_RECT_F {
+    pub fn to_d2d(self) -> D2D_RECT_F {
         D2D_RECT_F {
             left: self.x,
             top: self.y,
@@ -702,6 +702,7 @@ impl<'a> D2DPainter<'a> {
     }
 
     /// Draws a smooth anti-aliased multi-stop gradient circular battery arc (`0.0..=1.0`) with round caps!
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_gradient_arc(
         &self,
         cx: f32,

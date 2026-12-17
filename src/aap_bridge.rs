@@ -399,20 +399,18 @@ fn run_magicaap_worker(
                 }
             }
 
-            if read_pending {
-                if WaitForSingleObject(read_event, 80) == WAIT_OBJECT_0 {
-                    let mut bytes_read: u32 = 0;
-                    if GetOverlappedResult(handle, &ov, &mut bytes_read, false).is_ok() {
-                        read_pending = false;
-                        if bytes_read > 0 {
-                            rx_buf.extend_from_slice(&chunk[..bytes_read as usize]);
-                            if drain_aap_frames(&mut rx_buf, &status_tx) {
-                                notify_ui(notify_hwnd, wake_msg);
-                            }
+            if read_pending && WaitForSingleObject(read_event, 80) == WAIT_OBJECT_0 {
+                let mut bytes_read: u32 = 0;
+                if GetOverlappedResult(handle, &ov, &mut bytes_read, false).is_ok() {
+                    read_pending = false;
+                    if bytes_read > 0 {
+                        rx_buf.extend_from_slice(&chunk[..bytes_read as usize]);
+                        if drain_aap_frames(&mut rx_buf, &status_tx) {
+                            notify_ui(notify_hwnd, wake_msg);
                         }
-                    } else {
-                        break;
                     }
+                } else {
+                    break;
                 }
             }
         }
