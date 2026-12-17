@@ -978,11 +978,11 @@ impl AppController {
                                 self.state.right_battery = Some(lvl);
                                 self.state.right_charging = chg;
                             }
+                            // Like the BLE path, keep the last case reading when the case
+                            // stops reporting (it only does so while the buds are docked).
                             if let Some((lvl, chg)) = case {
                                 self.state.case_battery = Some(lvl);
                                 self.state.case_charging = chg;
-                            } else {
-                                self.state.case_battery = None;
                             }
                             self.check_low_battery_toast();
                             if let Some((vol, muted)) =
