@@ -1,26 +1,22 @@
-//! User preferences & configuration stored safely in `%APPDATA%\PodsControl\config.json`.
+//! User preferences, stored in `%APPDATA%\PodsControl\PodsControl\config\config.json`.
 
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-fn default_true() -> bool {
-    true
-}
-
+/// Missing fields (for example in a config written by an older version) take their value from
+/// `AppConfig::default()` instead of making the whole file fail to load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     /// Automatically pause Windows media when removing an AirPod, and resume when putting back in.
     pub auto_ear_detection: bool,
     /// When enabled, only pause media when BOTH AirPods are out of your ears (disabled by default).
-    #[serde(default)]
     pub single_airpod_mode: bool,
     /// When enabled, never auto-resume media that was already paused manually (enabled by default).
-    #[serde(default = "default_true")]
     pub stay_paused_if_manual: bool,
     /// Minimum time (in milliseconds, 0..=3000) an AirPod must stay out before pausing media.
-    #[serde(default)]
     pub remove_to_pause_delay_ms: u32,
     /// Show the iOS-style animated case popup when opening the AirPods case or connecting.
     pub show_case_popup: bool,
@@ -74,18 +70,24 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
-        let mut cfg = if let Some(path) = Self::config_path() {
-            if let Ok(raw) = fs::read_to_string(&path) {
-                serde_json::from_str::<Self>(&raw).unwrap_or_default()
-            } else {
-                Self::default()
-            }
-        } else {
-            Self::default()
+        let mut cfg = match Self::config_path() {
+            Some(path) => match fs::read_to_string(&path) {
+                Ok(raw) => Self::from_json(&raw).unwrap_or_else(|| {
+                    // Keep the unreadable file instead of overwriting it on the next save.
+                    let _ = fs::copy(&path, path.with_extension("json.bak"));
+                    Self::default()
+                }),
+                Err(_) => Self::default(),
+            },
+            None => Self::default(),
         };
         // Always reflect the real Windows Startup registry state
         cfg.run_on_startup = Self::is_startup_registered();
         cfg
+    }
+
+    fn from_json(raw: &str) -> Option<Self> {
+        serde_json::from_str(raw).ok()
     }
 
     pub fn is_startup_registered() -> bool {
@@ -208,5 +210,29 @@ mod startup {
             let _ = RegDeleteValueW(key, VALUE_NAME);
             let _ = RegCloseKey(key);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppConfig;
+
+    #[test]
+    fn missing_fields_keep_the_rest() {
+        let cfg = AppConfig::from_json(r#"{ "low_battery_threshold": 35 }"#).expect("parses");
+        assert_eq!(cfg.low_battery_threshold, 35);
+        assert!(cfg.stay_paused_if_manual);
+        assert_eq!(cfg.min_rssi_dbm, AppConfig::default().min_rssi_dbm);
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let cfg = AppConfig::from_json(r#"{ "single_airpod_mode": true, "removed": 1 }"#);
+        assert!(cfg.expect("parses").single_airpod_mode);
+    }
+
+    #[test]
+    fn invalid_json_is_rejected() {
+        assert!(AppConfig::from_json("{ not json").is_none());
     }
 }
