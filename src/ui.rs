@@ -48,8 +48,6 @@ pub enum UiAction {
     #[allow(dead_code)]
     CycleSerialPort,
     ToggleSerialBridge,
-    RunSafeAncSetup,
-    RunRestoreBluetooth,
     RefreshAudioEndpoints,
     SaveConfig,
     HideToTray,

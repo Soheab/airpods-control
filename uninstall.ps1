@@ -12,7 +12,6 @@ Write-Host "Uninstalling PodsControl..." -ForegroundColor Cyan
 
 # 1. Stop running processes
 Stop-Process -Name "airpods-control" -Force
-Stop-Process -Name "pods-hci-proxy" -Force
 Start-Sleep -Milliseconds 300
 
 # 2. Remove Launch-at-Login registry entry

@@ -115,26 +115,14 @@ if ($buildExit -ne 0) {
 }
 
         # Ensure running instances are stopped right before overwriting binaries
-        Get-Process -Name "airpods-control", "pods-hci-proxy" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name "airpods-control" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 250
 
         $builtExe = Join-Path $repoRoot "target\$targetTriple\release\airpods-control.exe"
-        $builtProxy = Join-Path $repoRoot "target\$targetTriple\release\pods-hci-proxy.exe"
         $installDir = Join-Path $env:LOCALAPPDATA "PodsControl"
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
         $installedExe = Join-Path $installDir "airpods-control.exe"
         Copy-Item -Path $builtExe -Destination $installedExe -Force
-        if (Test-Path $builtProxy) {
-            Copy-Item -Path $builtProxy -Destination (Join-Path $installDir "pods-hci-proxy.exe") -Force
-        }
-
-        # Copy safety & restore helper scripts next to the installed binary
-        foreach ($scriptName in @("hci-proxy-setup.ps1", "bind-winusb.ps1", "restore-bluetooth.ps1")) {
-            $srcScript = Join-Path $repoRoot "scripts\$scriptName"
-            if (Test-Path $srcScript) {
-                Copy-Item -Path $srcScript -Destination (Join-Path $installDir $scriptName) -Force
-            }
-        }
 
         Write-Host "      Installed to: $installedExe" -ForegroundColor Green
 

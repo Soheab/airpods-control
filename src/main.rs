@@ -1284,18 +1284,7 @@ impl AppController {
                                 None
                             }
                         });
-
-                        // If no ANC proxy is running yet, launch our protected pods-hci-proxy.exe (elevated via UAC)
-                        if self.aap_bridge.is_none() {
-                            launch_protected_hci_proxy();
-                        }
                     }
-                }
-                UiAction::RunSafeAncSetup => {
-                    launch_helper_script("hci-proxy-setup.ps1");
-                }
-                UiAction::RunRestoreBluetooth => {
-                    launch_helper_script("restore-bluetooth.ps1");
                 }
                 UiAction::RefreshAudioEndpoints => {
                     self.refresh_audio_and_paired_status(true);
@@ -1755,43 +1744,6 @@ unsafe extern "system" fn popup_wnd_proc(
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-fn launch_protected_hci_proxy() {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let proxy = dir.join("pods-hci-proxy.exe");
-            if proxy.exists() {
-                let cmd = format!(
-                    "Start-Process -FilePath '{}' -Verb RunAs",
-                    proxy.to_string_lossy().replace('\'', "''")
-                );
-                let _ = std::process::Command::new("powershell.exe")
-                    .args(["-WindowStyle", "Hidden", "-Command", &cmd])
-                    .spawn();
-            }
-        }
-    }
-}
-
-fn launch_helper_script(script_name: &str) {
-    let script_path = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(script_name)))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::path::PathBuf::from("scripts").join(script_name));
-
-    if script_path.exists() {
-        let _ = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoExit",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                &script_path.to_string_lossy(),
-            ])
-            .spawn();
     }
 }
 
