@@ -27,6 +27,27 @@ pub enum ActiveTab {
     Settings = 3,
 }
 
+impl ActiveTab {
+    fn label(self) -> &'static str {
+        match self {
+            ActiveTab::Overview => "AirPods",
+            ActiveTab::Controls => "Controls",
+            ActiveTab::AudioOutput => "Audio",
+            ActiveTab::Settings => "Settings",
+        }
+    }
+}
+
+/// Tabs shown in the bar. Controls only appears when it has something to show.
+fn visible_tabs(state: &AirPodsState) -> Vec<ActiveTab> {
+    let mut tabs = vec![ActiveTab::Overview];
+    if controls::controls_available(state) {
+        tabs.push(ActiveTab::Controls);
+    }
+    tabs.extend([ActiveTab::AudioOutput, ActiveTab::Settings]);
+    tabs
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragSlider {
     LowBattery,
@@ -49,16 +70,28 @@ pub enum UiAction {
     SetConversationAwareness(bool),
     /// Change an AirPods setting over AAP and remember it (`protocol::control` id, value).
     SetAapControl(u8, [u8; 4]),
-    /// Open Windows' sound settings, where spatial sound (Windows Sonic) is chosen.
-    OpenSpatialSoundSettings,
     TriggerTestPopup,
     #[allow(dead_code)]
     CycleSerialPort,
     ToggleSerialBridge,
     RefreshAudioEndpoints,
+    CheckForUpdates,
+    InstallUpdate,
+    /// Open the commit this build was made from on GitHub.
+    OpenBuildCommit,
     SaveConfig,
     HideToTray,
     QuitApp,
+}
+
+/// What the Settings tab's Updates card shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateUiStatus {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(String),
+    Failed,
 }
 
 // ============================================================================
@@ -81,6 +114,11 @@ pub struct LiquidUiState {
     pub active_tab: ActiveTab,
     pub mouse: Option<(f32, f32)>,
     pub mouse_down: bool,
+    pub update_status: UpdateUiStatus,
+    /// After a manual check, "Checking" stays up until this time even if the answer came sooner.
+    pub update_checking_until: Option<Instant>,
+    /// The current status came from a check the user asked for in Settings.
+    pub update_user_checked: bool,
     dragging_slider: Option<DragSlider>,
     /// Controls tab scroll offset and its maximum (updated while drawing).
     controls_scroll: Cell<f32>,
@@ -119,6 +157,9 @@ impl LiquidUiState {
             active_tab: ActiveTab::Overview,
             mouse: None,
             mouse_down: false,
+            update_status: UpdateUiStatus::Idle,
+            update_checking_until: None,
+            update_user_checked: false,
             dragging_slider: None,
             controls_scroll: Cell::new(0.0),
             controls_max_scroll: Cell::new(0.0),
@@ -159,6 +200,7 @@ impl LiquidUiState {
     }
 
     pub fn on_window_shown(&mut self, state: &AirPodsState, cfg: &AppConfig) {
+        self.update_user_checked = false;
         self.sync_targets(state, cfg);
         self.snap_all_springs();
     }
@@ -186,8 +228,33 @@ impl LiquidUiState {
         }
     }
 
+    /// The tab to show: the active one, or AirPods if the active tab went away
+    /// (for example Controls when the AAP bridge disconnects).
+    fn shown_tab(&self, state: &AirPodsState) -> ActiveTab {
+        if visible_tabs(state).contains(&self.active_tab) {
+            self.active_tab
+        } else {
+            ActiveTab::Overview
+        }
+    }
+
+    /// Window height (DIPs) that fits the shown tab, so short tabs don't leave empty space.
+    pub fn window_height(&self, state: &AirPodsState) -> f32 {
+        match self.shown_tab(state) {
+            ActiveTab::Overview => 426.0,
+            ActiveTab::Controls => controls::controls_window_height(state),
+            ActiveTab::AudioOutput => 504.0,
+            ActiveTab::Settings => MAIN_H,
+        }
+    }
+
     pub fn sync_targets(&mut self, state: &AirPodsState, cfg: &AppConfig) {
-        self.tab_pill.set_target(self.active_tab as usize as f32);
+        self.active_tab = self.shown_tab(state);
+        let tab_idx = visible_tabs(state)
+            .iter()
+            .position(|t| *t == self.active_tab)
+            .unwrap_or(0);
+        self.tab_pill.set_target(tab_idx as f32);
         let mode_idx = match state.listening_mode {
             ListeningMode::NoiseCancellation => 0.0,
             ListeningMode::Adaptive => 1.0,
@@ -342,13 +409,10 @@ impl LiquidUiState {
         // 2. Segmented Tab Control (`x: 14, y: 58, w: 340, h: 32`)
         let seg_bar = RectF::new(14.0, 58.0, MAIN_W - 28.0, 32.0);
         if seg_bar.contains(mx, my) {
-            let idx = (((mx - seg_bar.x) / (seg_bar.w / 4.0)).floor() as usize).min(3);
-            let next_tab = match idx {
-                0 => ActiveTab::Overview,
-                1 => ActiveTab::Controls,
-                2 => ActiveTab::AudioOutput,
-                _ => ActiveTab::Settings,
-            };
+            let tabs = visible_tabs(state);
+            let n = tabs.len();
+            let idx = (((mx - seg_bar.x) / (seg_bar.w / n as f32)).floor() as usize).min(n - 1);
+            let next_tab = tabs[idx];
             if self.active_tab != next_tab {
                 self.active_tab = next_tab;
                 if next_tab == ActiveTab::AudioOutput {
@@ -359,7 +423,7 @@ impl LiquidUiState {
         }
 
         // 3. Per-Tab Interactive Hit Testing
-        match self.active_tab {
+        match self.shown_tab(state) {
             ActiveTab::Overview => {
                 // Connect / Disconnect Capsule (`26, 266, 316, 34`) with 2-step confirmation on Disconnect!
                 let cta = RectF::new(26.0, 266.0, MAIN_W - 52.0, 34.0);
@@ -403,6 +467,12 @@ impl LiquidUiState {
                 self.controls_on_left_down(mx, my, state, actions);
             }
             ActiveTab::AudioOutput => {
+                // The volume card is inactive until the AirPods are connected.
+                let vol_card = RectF::new(14.0, 98.0, MAIN_W - 28.0, 66.0);
+                if !state.connected_audio && vol_card.contains(mx, my) {
+                    return;
+                }
+
                 // Play / Pause Pill (`MAIN_W - 164, 108, 62, 24`)
                 let btn_play = RectF::new(MAIN_W - 164.0, 108.0, 62.0, 24.0);
                 if btn_play.contains(mx, my) {
@@ -440,30 +510,46 @@ impl LiquidUiState {
                 }
             }
             ActiveTab::Settings => {
-                // Card 1: General & Audio (4 spacious 44px toggle rows)
-                if RectF::new(24.0, 102.0, MAIN_W - 48.0, 44.0).contains(mx, my) {
+                // Card 1: General & Audio (4 toggle rows, 40px each)
+                if RectF::new(24.0, 100.0, MAIN_W - 48.0, 40.0).contains(mx, my) {
                     cfg.run_on_startup = !cfg.run_on_startup;
                     actions.push(UiAction::SaveConfig);
                     return;
                 }
-                if RectF::new(24.0, 147.0, MAIN_W - 48.0, 44.0).contains(mx, my) {
+                if RectF::new(24.0, 140.0, MAIN_W - 48.0, 40.0).contains(mx, my) {
                     cfg.auto_switch_audio_output = !cfg.auto_switch_audio_output;
                     actions.push(UiAction::SaveConfig);
                     return;
                 }
-                if RectF::new(24.0, 192.0, MAIN_W - 48.0, 44.0).contains(mx, my) {
+                if RectF::new(24.0, 180.0, MAIN_W - 48.0, 40.0).contains(mx, my) {
                     cfg.single_airpod_mode = !cfg.single_airpod_mode;
                     actions.push(UiAction::SaveConfig);
                     return;
                 }
-                if RectF::new(24.0, 237.0, MAIN_W - 48.0, 44.0).contains(mx, my) {
+                if RectF::new(24.0, 220.0, MAIN_W - 48.0, 40.0).contains(mx, my) {
                     cfg.stay_paused_if_manual = !cfg.stay_paused_if_manual;
                     actions.push(UiAction::SaveConfig);
                     return;
                 }
 
+                // Card 3: Updates
+                if crate::updater::BUILD_COMMIT.is_some()
+                    && Self::commit_link_rect().contains(mx, my)
+                {
+                    actions.push(UiAction::OpenBuildCommit);
+                    return;
+                }
+                if Self::update_button_rect().inset(-4.0).contains(mx, my) {
+                    match self.shown_update_status() {
+                        UpdateUiStatus::Checking => {}
+                        UpdateUiStatus::Available(_) => actions.push(UiAction::InstallUpdate),
+                        _ => actions.push(UiAction::CheckForUpdates),
+                    }
+                    return;
+                }
+
                 // Card 2: Tuning & Alerts
-                if RectF::new(24.0, 294.0, MAIN_W - 48.0, 44.0).contains(mx, my) {
+                if RectF::new(24.0, 272.0, MAIN_W - 48.0, 40.0).contains(mx, my) {
                     cfg.low_battery_notifications = !cfg.low_battery_notifications;
                     actions.push(UiAction::SaveConfig);
                     return;
@@ -499,15 +585,33 @@ impl LiquidUiState {
     }
 
     fn slider_low_bat_rect() -> RectF {
-        RectF::new(26.0, 364.0, MAIN_W - 52.0, 18.0)
+        RectF::new(26.0, 335.0, MAIN_W - 52.0, 18.0)
     }
 
     fn slider_pause_delay_rect() -> RectF {
-        RectF::new(26.0, 410.0, MAIN_W - 52.0, 18.0)
+        RectF::new(26.0, 373.0, MAIN_W - 52.0, 18.0)
     }
 
     fn slider_rssi_rect() -> RectF {
-        RectF::new(26.0, 456.0, MAIN_W - 52.0, 18.0)
+        RectF::new(26.0, 411.0, MAIN_W - 52.0, 18.0)
+    }
+
+    /// The update status as the card shows it: "Checking" while a manual check is held.
+    fn shown_update_status(&self) -> &UpdateUiStatus {
+        match self.update_checking_until {
+            Some(until) if Instant::now() < until => &UpdateUiStatus::Checking,
+            _ => &self.update_status,
+        }
+    }
+
+    /// "build abc1234" link next to the Updates title.
+    fn commit_link_rect() -> RectF {
+        RectF::new(90.0, 448.0, 96.0, 16.0)
+    }
+
+    /// Check / Install pill in the Updates card.
+    fn update_button_rect() -> RectF {
+        RectF::new(MAIN_W - 26.0 - 96.0, 452.0, 96.0, 28.0)
     }
 
     fn slider_volume_rect() -> RectF {
@@ -573,7 +677,8 @@ impl LiquidUiState {
     ) {
         p.clear_transparent();
 
-        let shell = RectF::new(0.0, 0.0, MAIN_W, MAIN_H);
+        // The window is sized to this same height before painting (see `window_height`).
+        let shell = RectF::new(0.0, 0.0, MAIN_W, self.window_height(state));
         let phase = self.phase_time();
 
         // 1. Translucent Obsidian-Sapphire Liquid Glass Backdrop + Aurora Light Orbs
@@ -615,10 +720,10 @@ impl LiquidUiState {
         self.render_header(p, state);
 
         // 3. Sliding Liquid Glass Segmented Tab Pill
-        self.render_segmented_tabs(p);
+        self.render_segmented_tabs(p, state);
 
         // 4. Active View Content
-        match self.active_tab {
+        match self.shown_tab(state) {
             ActiveTab::Overview => self.render_overview_tab(p, state, phase),
             ActiveTab::Controls => self.render_controls_tab(p, state),
             ActiveTab::AudioOutput => self.render_audio_tab(p, state, endpoints, phase),
@@ -712,14 +817,16 @@ impl LiquidUiState {
         );
     }
 
-    fn render_segmented_tabs(&self, p: &D2DPainter) {
+    fn render_segmented_tabs(&self, p: &D2DPainter, state: &AirPodsState) {
+        let tabs = visible_tabs(state);
+        let n = tabs.len() as f32;
         let bar = RectF::new(14.0, 58.0, MAIN_W - 28.0, 32.0);
         p.fill_solid_round(bar, 16.0, col(8, 10, 18, 0.52));
         p.stroke_solid_round(bar, 16.0, col(255, 255, 255, 0.12), 1.0);
 
         let inner = bar.inset(3.0);
-        let seg_w = inner.w / 4.0;
-        let thumb_x = inner.x + self.tab_pill.pos.clamp(-0.1, 3.1) * seg_w;
+        let seg_w = inner.w / n;
+        let thumb_x = inner.x + self.tab_pill.pos.clamp(-0.1, n - 0.9) * seg_w;
         let thumb = RectF::new(thumb_x, inner.y, seg_w, inner.h);
 
         let lens_stops = [
@@ -741,12 +848,11 @@ impl LiquidUiState {
         );
         p.stroke_solid_round(thumb, 13.0, col(255, 255, 255, 0.36), 1.0);
 
-        let labels = ["AirPods", "Controls", "Audio", "Settings"];
-        for (i, title) in labels.iter().enumerate() {
+        for (i, tab) in tabs.iter().enumerate() {
             let cell = RectF::new(inner.x + (i as f32) * seg_w, inner.y, seg_w, inner.h);
-            let active = self.active_tab as usize == i;
+            let active = self.active_tab == *tab;
             p.text(
-                title,
+                tab.label(),
                 cell,
                 if active {
                     TextStyle::BodySemibold
@@ -1107,113 +1213,108 @@ impl LiquidUiState {
         let vol_card = RectF::new(14.0, 98.0, MAIN_W - 28.0, 66.0);
         p.draw_liquid_card(vol_card, 18.0, self.mouse, 0.0, None);
 
+        // Volume, playback and mute act on the AirPods, so they're inactive until connected.
+        let enabled = state.connected_audio;
         let vol_pct = (state.airpods_volume * 100.0).round() as u8;
+        let (header, header_col) = if !enabled {
+            ("Volume • Not connected".to_string(), TXT_MUTED)
+        } else if state.airpods_muted {
+            (format!("Volume • {vol_pct}%"), TXT_MUTED)
+        } else {
+            (format!("Volume • {vol_pct}%"), TXT_PRIMARY)
+        };
         p.text(
-            &format!("Volume • {}%", vol_pct),
-            RectF::new(28.0, 108.0, 140.0, 22.0),
+            &header,
+            RectF::new(28.0, 108.0, 180.0, 22.0),
             TextStyle::CardHeader,
-            if state.airpods_muted {
-                TXT_MUTED
-            } else {
-                TXT_PRIMARY
-            },
+            header_col,
             AlignH::Left,
             false,
         );
 
-        let btn_play = RectF::new(MAIN_W - 164.0, 108.0, 62.0, 24.0);
-        let play_hov = self
-            .mouse
-            .map(|(x, y)| btn_play.contains(x, y))
-            .unwrap_or(false);
-        p.fill_solid_round(
-            btn_play,
-            12.0,
-            if state.media_playing {
-                col(48, 209, 88, if play_hov { 0.30 } else { 0.20 })
+        // A pill button: (label, accent when "on"). Inactive pills are drawn flat and dim.
+        let pill = |r: RectF, label: &str, on: Option<D2D1_COLOR_F>| {
+            if !enabled {
+                p.fill_solid_round(r, 12.0, col(255, 255, 255, 0.04));
+                p.stroke_solid_round(r, 12.0, col(255, 255, 255, 0.10), 0.9);
+                p.text(
+                    label,
+                    r,
+                    TextStyle::CaptionMedium,
+                    TXT_MUTED,
+                    AlignH::Center,
+                    false,
+                );
+                return;
+            }
+            let hov = self.mouse.map(|(x, y)| r.contains(x, y)).unwrap_or(false);
+            let (fill, stroke, text) = match on {
+                Some(c) => (
+                    D2D1_COLOR_F {
+                        a: if hov { 0.32 } else { 0.22 },
+                        ..c
+                    },
+                    c,
+                    c,
+                ),
+                None => (
+                    col(255, 255, 255, if hov { 0.16 } else { 0.08 }),
+                    col(255, 255, 255, 0.20),
+                    TXT_PRIMARY,
+                ),
+            };
+            p.fill_solid_round(r, 12.0, fill);
+            p.stroke_solid_round(r, 12.0, stroke, 0.9);
+            p.text(
+                label,
+                r,
+                TextStyle::CaptionMedium,
+                text,
+                AlignH::Center,
+                false,
+            );
+        };
+        pill(
+            RectF::new(MAIN_W - 164.0, 108.0, 62.0, 24.0),
+            if enabled && state.media_playing {
+                "Pause"
             } else {
-                col(255, 255, 255, if play_hov { 0.16 } else { 0.08 })
+                "Play"
             },
+            (state.media_playing).then_some(IOS_GREEN),
         );
-        p.stroke_solid_round(
-            btn_play,
-            12.0,
-            if state.media_playing {
-                IOS_GREEN
-            } else {
-                col(255, 255, 255, 0.20)
-            },
-            0.9,
-        );
-        p.text(
-            if state.media_playing { "Pause" } else { "Play" },
-            btn_play,
-            TextStyle::CaptionMedium,
-            if state.media_playing {
-                IOS_GREEN
-            } else {
-                TXT_PRIMARY
-            },
-            AlignH::Center,
-            false,
-        );
-
-        let btn_mute = RectF::new(MAIN_W - 96.0, 108.0, 70.0, 24.0);
-        let mute_hov = self
-            .mouse
-            .map(|(x, y)| btn_mute.contains(x, y))
-            .unwrap_or(false);
-        p.fill_solid_round(
-            btn_mute,
-            12.0,
-            if state.airpods_muted {
-                col(255, 69, 58, if mute_hov { 0.34 } else { 0.24 })
-            } else {
-                col(255, 255, 255, if mute_hov { 0.16 } else { 0.08 })
-            },
-        );
-        p.stroke_solid_round(
-            btn_mute,
-            12.0,
-            if state.airpods_muted {
-                IOS_CORAL
-            } else {
-                col(255, 255, 255, 0.20)
-            },
-            0.9,
-        );
-        p.text(
-            if state.airpods_muted {
+        pill(
+            RectF::new(MAIN_W - 96.0, 108.0, 70.0, 24.0),
+            if enabled && state.airpods_muted {
                 "Unmute"
             } else {
                 "Mute"
             },
-            btn_mute,
-            TextStyle::CaptionMedium,
-            if state.airpods_muted {
-                IOS_CORAL
-            } else {
-                TXT_PRIMARY
-            },
-            AlignH::Center,
-            false,
+            (state.airpods_muted).then_some(IOS_CORAL),
         );
 
         let vol_r = Self::slider_volume_rect();
-        self.render_capsule_slider(
-            p,
-            vol_r,
-            if state.airpods_muted {
-                0.0
-            } else {
-                state.airpods_volume
-            },
-            if state.airpods_muted {
-                TXT_MUTED
-            } else {
-                IOS_BLUE
-            },
-        );
+        if enabled {
+            self.render_capsule_slider(
+                p,
+                vol_r,
+                if state.airpods_muted {
+                    0.0
+                } else {
+                    state.airpods_volume
+                },
+                if state.airpods_muted {
+                    TXT_MUTED
+                } else {
+                    IOS_BLUE
+                },
+            );
+        } else {
+            // Bare track, no level or knob.
+            let track = RectF::new(vol_r.x, vol_r.cy() - 4.0, vol_r.w, 8.0);
+            p.fill_solid_round(track, 4.0, col(8, 10, 18, 0.40));
+            p.stroke_solid_round(track, 4.0, col(255, 255, 255, 0.08), 0.8);
+        }
 
         // 2. AirPlay & Speakers Card (`14, 172, 340, 262`)
         let card = RectF::new(14.0, 172.0, MAIN_W - 28.0, 262.0);
@@ -1364,90 +1465,90 @@ impl LiquidUiState {
     // ========================================================================
 
     fn render_settings_tab(&self, p: &D2DPainter, _state: &AirPodsState, cfg: &AppConfig) {
-        // Card 1: General & Playback Toggles (`14, 98, 340, 184`)
-        let card1 = RectF::new(14.0, 98.0, MAIN_W - 28.0, 184.0);
+        // Card 1: General & Playback Toggles (`14, 96, 340, 166`)
+        let card1 = RectF::new(14.0, 96.0, MAIN_W - 28.0, 166.0);
         p.draw_liquid_card(card1, 20.0, self.mouse, 0.0, None);
 
         self.render_ios_switch_row(
             p,
-            RectF::new(26.0, 102.0, MAIN_W - 52.0, 44.0),
+            RectF::new(26.0, 100.0, MAIN_W - 52.0, 40.0),
             "Launch at Login",
             "Start quietly in tray with Windows",
             self.sw_startup.pos,
         );
         p.line(
             26.0,
-            146.5,
+            140.0,
             MAIN_W - 26.0,
-            146.5,
+            140.0,
             col(255, 255, 255, 0.09),
             1.0,
         );
 
         self.render_ios_switch_row(
             p,
-            RectF::new(26.0, 147.0, MAIN_W - 52.0, 44.0),
+            RectF::new(26.0, 140.0, MAIN_W - 52.0, 40.0),
             "Auto-Route Audio",
             "Switch PC speakers & AirPods on ear",
             self.sw_autoroute.pos,
         );
         p.line(
             26.0,
-            191.5,
+            180.0,
             MAIN_W - 26.0,
-            191.5,
+            180.0,
             col(255, 255, 255, 0.09),
             1.0,
         );
 
         self.render_ios_switch_row(
             p,
-            RectF::new(26.0, 192.0, MAIN_W - 52.0, 44.0),
+            RectF::new(26.0, 180.0, MAIN_W - 52.0, 40.0),
             "Single AirPod Mode",
             "Only pause when both buds are out",
             if cfg.single_airpod_mode { 1.0 } else { 0.0 },
         );
         p.line(
             26.0,
-            236.5,
+            220.0,
             MAIN_W - 26.0,
-            236.5,
+            220.0,
             col(255, 255, 255, 0.09),
             1.0,
         );
 
         self.render_ios_switch_row(
             p,
-            RectF::new(26.0, 237.0, MAIN_W - 52.0, 44.0),
+            RectF::new(26.0, 220.0, MAIN_W - 52.0, 40.0),
             "Stay Paused if Manual",
             "Never auto-resume manually paused media",
             if cfg.stay_paused_if_manual { 1.0 } else { 0.0 },
         );
 
-        // Card 2: Alerts & Precision Tuning (`14, 290, 340, 194`)
-        let card2 = RectF::new(14.0, 290.0, MAIN_W - 28.0, 194.0);
+        // Card 2: Alerts & Precision Tuning (`14, 268, 340, 168`)
+        let card2 = RectF::new(14.0, 268.0, MAIN_W - 28.0, 168.0);
         p.draw_liquid_card(card2, 20.0, self.mouse, 0.0, None);
 
         self.render_ios_switch_row(
             p,
-            RectF::new(26.0, 294.0, MAIN_W - 52.0, 44.0),
+            RectF::new(26.0, 272.0, MAIN_W - 52.0, 40.0),
             "Low Battery Alerts",
             "Native Windows toast notification",
             self.sw_lowbat.pos,
         );
         p.line(
             26.0,
-            338.5,
+            312.0,
             MAIN_W - 26.0,
-            338.5,
+            312.0,
             col(255, 255, 255, 0.09),
             1.0,
         );
 
-        // Slider 1: Low Battery Threshold (`label y=343, track y=364`)
+        // Slider 1: Low Battery Threshold (`label y=314, track y=335`)
         p.text(
             "Low Battery Alert Threshold",
-            RectF::new(26.0, 343.0, 210.0, 18.0),
+            RectF::new(26.0, 314.0, 210.0, 18.0),
             TextStyle::CaptionMedium,
             TXT_SECONDARY,
             AlignH::Left,
@@ -1455,7 +1556,7 @@ impl LiquidUiState {
         );
         p.text(
             &format!("{}%", cfg.low_battery_threshold),
-            RectF::new(MAIN_W - 86.0, 343.0, 60.0, 18.0),
+            RectF::new(MAIN_W - 86.0, 314.0, 60.0, 18.0),
             TextStyle::BodySemibold,
             IOS_CYAN,
             AlignH::Right,
@@ -1464,10 +1565,10 @@ impl LiquidUiState {
         let bat_norm = ((cfg.low_battery_threshold as f32 - 5.0) / 35.0).clamp(0.0, 1.0);
         self.render_capsule_slider(p, Self::slider_low_bat_rect(), bat_norm, IOS_BLUE);
 
-        // Slider 2: Remove-to-Pause Delay (`label y=389, track y=410`)
+        // Slider 2: Remove-to-Pause Delay (`label y=352, track y=373`)
         p.text(
             "Remove-to-Pause Delay",
-            RectF::new(26.0, 389.0, 210.0, 18.0),
+            RectF::new(26.0, 352.0, 210.0, 18.0),
             TextStyle::CaptionMedium,
             TXT_SECONDARY,
             AlignH::Left,
@@ -1480,7 +1581,7 @@ impl LiquidUiState {
         };
         p.text(
             &delay_txt,
-            RectF::new(MAIN_W - 96.0, 389.0, 70.0, 18.0),
+            RectF::new(MAIN_W - 96.0, 352.0, 70.0, 18.0),
             TextStyle::BodySemibold,
             IOS_CYAN,
             AlignH::Right,
@@ -1489,10 +1590,10 @@ impl LiquidUiState {
         let delay_norm = (cfg.remove_to_pause_delay_ms as f32 / 3000.0).clamp(0.0, 1.0);
         self.render_capsule_slider(p, Self::slider_pause_delay_rect(), delay_norm, IOS_AMBER);
 
-        // Slider 3: Proximity Signal Cutoff (`label y=435, track y=456`)
+        // Slider 3: Proximity Signal Cutoff (`label y=390, track y=411`)
         p.text(
             "Proximity Signal Cutoff",
-            RectF::new(26.0, 435.0, 210.0, 18.0),
+            RectF::new(26.0, 390.0, 210.0, 18.0),
             TextStyle::CaptionMedium,
             TXT_SECONDARY,
             AlignH::Left,
@@ -1500,7 +1601,7 @@ impl LiquidUiState {
         );
         p.text(
             &format!("{} dBm", cfg.min_rssi_dbm),
-            RectF::new(MAIN_W - 96.0, 435.0, 70.0, 18.0),
+            RectF::new(MAIN_W - 96.0, 390.0, 70.0, 18.0),
             TextStyle::BodySemibold,
             IOS_CYAN,
             AlignH::Right,
@@ -1508,6 +1609,79 @@ impl LiquidUiState {
         );
         let rssi_norm = ((cfg.min_rssi_dbm as f32 + 95.0) / 50.0).clamp(0.0, 1.0);
         self.render_capsule_slider(p, Self::slider_rssi_rect(), rssi_norm, IOS_GREEN);
+
+        // Card 3: Updates (`14, 444, 340, 44`)
+        let card3 = RectF::new(14.0, 444.0, MAIN_W - 28.0, 44.0);
+        p.draw_liquid_card(card3, 20.0, self.mouse, 0.0, None);
+        let current = crate::updater::CURRENT_VERSION;
+        let status = self.shown_update_status();
+        let (status_txt, status_col) = match status {
+            UpdateUiStatus::Idle => (format!("Version {current}"), TXT_SECONDARY),
+            UpdateUiStatus::Checking => ("Checking for updates...".to_string(), TXT_SECONDARY),
+            UpdateUiStatus::UpToDate if self.update_user_checked => (
+                format!("Up to date ({current})  •  just checked"),
+                IOS_GREEN,
+            ),
+            UpdateUiStatus::UpToDate => {
+                (format!("Version {current}  •  Up to date"), TXT_SECONDARY)
+            }
+            UpdateUiStatus::Available(tag) => {
+                (format!("{tag} available  •  you have {current}"), IOS_GREEN)
+            }
+            UpdateUiStatus::Failed => ("Couldn't check, try again".to_string(), IOS_ORANGE),
+        };
+        p.text(
+            "Updates",
+            RectF::new(26.0, 447.0, 200.0, 18.0),
+            TextStyle::BodySemibold,
+            TXT_PRIMARY,
+            AlignH::Left,
+            false,
+        );
+        if let Some(short) = crate::updater::build_commit_short() {
+            let link = Self::commit_link_rect();
+            let l_hov = self
+                .mouse
+                .map(|(x, y)| link.contains(x, y))
+                .unwrap_or(false);
+            p.text(
+                &format!("build {short}"),
+                link,
+                TextStyle::CaptionMedium,
+                if l_hov { IOS_CYAN } else { IOS_BLUE_LIGHT },
+                AlignH::Left,
+                false,
+            );
+        }
+        p.text(
+            &status_txt,
+            RectF::new(26.0, 465.0, MAIN_W - 52.0 - 104.0, 16.0),
+            TextStyle::CaptionMuted,
+            status_col,
+            AlignH::Left,
+            false,
+        );
+        let btn = Self::update_button_rect();
+        let b_hov = self.mouse.map(|(x, y)| btn.contains(x, y)).unwrap_or(false);
+        let (btn_txt, accent) = match status {
+            UpdateUiStatus::Checking => ("Checking", TXT_MUTED),
+            UpdateUiStatus::Available(_) => ("Install", IOS_GREEN),
+            _ => ("Check Now", IOS_BLUE_LIGHT),
+        };
+        p.fill_solid_round(
+            btn,
+            14.0,
+            col(255, 255, 255, if b_hov { 0.18 } else { 0.09 }),
+        );
+        p.stroke_solid_round(btn, 14.0, col(255, 255, 255, 0.24), 1.0);
+        p.text(
+            btn_txt,
+            btn,
+            TextStyle::CaptionMedium,
+            accent,
+            AlignH::Center,
+            false,
+        );
 
         // Clean Footer Bar (`y = 492..528`)
         p.text(

@@ -22,7 +22,7 @@ Download the Windows x64 ZIP, extract it to a folder you'll keep (not inside the
 
 ### Update
 
-Right-click the tray icon and choose **Check for Updates**. When a newer release is available the entry changes to **Install Update**, which downloads it, replaces the executable, and restarts PodsControl in the tray. Your settings are kept. PodsControl also checks once at launch and shows a notification when an update is out.
+Open **Settings** and use the **Updates** card, or right-click the tray icon and choose **Check for Updates**. The card also shows the commit your copy was built from, with a link to it on GitHub. When a newer release is available the entry changes to **Install Update**, which downloads it, replaces the executable, and restarts PodsControl in the tray. Your settings are kept. PodsControl also checks once at launch and shows a notification when an update is out.
 
 You can also update from PowerShell at any time:
 
@@ -58,15 +58,13 @@ cargo build --release --bin airpods-control
 
 ### Uninstall
 
-If you ran the downloaded executable directly, turn off **Launch at Login** if you enabled it, quit PodsControl, and delete the executable.
-
-If you installed with `setup.ps1`, run the following PowerShell command from the repository directory. [Uninstall script](uninstall.ps1)
+Run the `uninstall.ps1` next to the executable. The release ZIP and `setup.ps1` installs both include it. [Uninstall script](uninstall.ps1)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
-The script stops PodsControl and removes its Start Menu shortcut, login entry, installation directory, and settings under `%APPDATA%\PodsControl`.
+The script stops PodsControl and removes its Start Menu shortcut, login entry, the files it installed, and settings under `%APPDATA%\PodsControl`. Other files in the installation folder are kept. Run from the repository directory, it uninstalls `%LOCALAPPDATA%\PodsControl`; pass `-InstallDir <folder>` for a copy somewhere else.
 
 ## Features
 

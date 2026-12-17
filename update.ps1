@@ -66,7 +66,7 @@ $current = $null
 if (Test-Path $targetExe) {
     $current = (Get-Item $targetExe).VersionInfo.ProductVersion
 }
-Write-Host "  Installed: $(if ($current) { $current } else { 'none' })   Latest: $latest"
+Write-Host "  Installed: $(if ($current) { $current } elseif (Test-Path $targetExe) { 'unknown version' } else { 'none' })   Latest: $latest"
 
 if (-not $Force -and $current) {
     try {
@@ -104,6 +104,14 @@ try {
     $newExe = Get-ChildItem -Path $extract -Filter "PodsControl-windows-x64.exe" -Recurse | Select-Object -First 1
     if (-not $newExe) { throw "The release ZIP does not contain PodsControl-windows-x64.exe." }
 
+    # Builds without version info (v0.1.0 and older) can't be compared by version above, so
+    # compare the files: an identical exe needs no reinstall or restart.
+    if (-not $Force -and (Test-Path $targetExe) -and
+        (Get-FileHash -Algorithm SHA256 $targetExe).Hash -eq (Get-FileHash -Algorithm SHA256 $newExe.FullName).Hash) {
+        Write-Host "PodsControl is already up to date ($($release.tag_name))." -ForegroundColor Green
+        return
+    }
+
     Write-Host "Stopping PodsControl..." -ForegroundColor Cyan
     Get-Process -Name "airpods-control", "PodsControl-windows-x64" -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
@@ -121,9 +129,11 @@ try {
     }
     Remove-Item -Force $backup -ErrorAction SilentlyContinue
 
-    # Keep this script next to the executable for the next update.
-    $newScript = Get-ChildItem -Path $extract -Filter "update.ps1" -Recurse | Select-Object -First 1
-    if ($newScript) { Copy-Item -Path $newScript.FullName -Destination (Join-Path $InstallDir "update.ps1") -Force }
+    # Keep the helper scripts next to the executable for the next update or an uninstall.
+    foreach ($name in @("update.ps1", "uninstall.ps1")) {
+        $newScript = Get-ChildItem -Path $extract -Filter $name -Recurse | Select-Object -First 1
+        if ($newScript) { Copy-Item -Path $newScript.FullName -Destination (Join-Path $InstallDir $name) -Force }
+    }
 
     Write-Host "Updated to $($release.tag_name)." -ForegroundColor Green
 } finally {

@@ -82,6 +82,12 @@ const TIMER_EAR_PAUSE: usize = 3;
 const TIMER_BLE_RETRY: usize = 4;
 /// How often to try restarting BLE scanning while it is down.
 const BLE_RETRY_MS: u32 = 15_000;
+/// Repaints Settings once a manual update check has shown "Checking" long enough to be seen.
+const TIMER_UPDATE_SHOWN: usize = 5;
+const UPDATE_MIN_CHECKING_MS: u32 = 800;
+/// PodsControl lives in the tray for days, so it re-checks for updates now and then.
+const TIMER_UPDATE_PERIODIC: usize = 6;
+const UPDATE_PERIODIC_MS: u32 = 12 * 60 * 60 * 1000;
 const FRAME_INTERVAL_MS: u32 = 16; // Silky 60fps DWM-synced physics, auto-killed to 0% CPU when settled!
 
 const HK_TOGGLE_UI: i32 = 101;
@@ -157,6 +163,9 @@ fn main() {
     controller.refresh_audio_and_paired_status(false);
     win_integration::register_notification_identity();
     controller.check_for_updates(false);
+    unsafe {
+        SetTimer(main_hwnd, TIMER_UPDATE_PERIODIC, UPDATE_PERIODIC_MS, None);
+    }
 
     if !start_minimized {
         controller.show_main_flyout();
@@ -285,6 +294,8 @@ struct AppController {
     main_hwnd: HWND,
     popup_hwnd: HWND,
     main_rt: Option<ID2D1HwndRenderTarget>,
+    /// Current height of the main window in DIPs; it follows the shown tab.
+    main_h: f32,
     popup_rt: Option<ID2D1HwndRenderTarget>,
 
     main_visible: bool,
@@ -390,6 +401,7 @@ impl AppController {
             main_hwnd,
             popup_hwnd,
             main_rt: None,
+            main_h: MAIN_H,
             popup_rt: None,
             main_visible: false,
             timer_armed: false,
@@ -579,7 +591,8 @@ impl AppController {
     fn show_main_flyout(&mut self) {
         self.refresh_audio_and_paired_status(true);
         if !self.main_visible {
-            self.position_window_near_tray(self.main_hwnd, MAIN_W, MAIN_H, 14);
+            self.fit_main_window();
+            self.position_window_near_tray(self.main_hwnd, MAIN_W, self.main_h, 14);
         }
         self.main_visible = true;
         self.ui.on_window_shown(&self.state, &self.config);
@@ -735,7 +748,34 @@ impl AppController {
     // Direct2D Paint Routines
     // ========================================================================
 
+    /// Resizes the main window to fit the shown tab, keeping its bottom edge in place.
+    fn fit_main_window(&mut self) {
+        let h = self.ui.window_height(&self.state);
+        if (h - self.main_h).abs() < 0.5 {
+            return;
+        }
+        self.main_h = h;
+        unsafe {
+            let scale = GetDpiForWindow(self.main_hwnd).max(96) as f32 / 96.0;
+            let px_h = (h * scale).round() as i32;
+            let mut r = RECT::default();
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.main_hwnd, &mut r);
+            let _ = SetWindowPos(
+                self.main_hwnd,
+                None,
+                r.left,
+                r.bottom - px_h,
+                r.right - r.left,
+                px_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        // Recreated at the new size on the next paint.
+        self.main_rt = None;
+    }
+
     fn paint_main(&mut self) {
+        self.fit_main_window();
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(self.main_hwnd, &mut ps);
@@ -1300,7 +1340,20 @@ impl AppController {
         }
     }
 
-    fn check_for_updates(&self, user_initiated: bool) {
+    fn redraw_main(&self) {
+        if self.main_visible {
+            unsafe {
+                let _ = InvalidateRect(self.main_hwnd, None, false);
+            }
+        }
+    }
+
+    fn check_for_updates(&mut self, user_initiated: bool) {
+        // Background checks stay quiet; only one the user asked for shows "Checking".
+        if user_initiated || self.ui.update_user_checked {
+            self.ui.update_status = ui::UpdateUiStatus::Checking;
+        }
+        self.redraw_main();
         updater::check_in_background(
             self.update_tx.clone(),
             self.main_hwnd.0 as isize,
@@ -1317,13 +1370,15 @@ impl AppController {
                     if first_notice || user_initiated {
                         send_toast(
                             &format!("PodsControl {tag} is available"),
-                            "Right-click the tray icon and choose Install Update.",
+                            "Install it from Settings, or right-click the tray icon.",
                         );
                     }
+                    self.ui.update_status = ui::UpdateUiStatus::Available(tag.clone());
                     self.available_update = Some(tag);
                 }
                 updater::UpdateStatus::UpToDate => {
                     self.available_update = None;
+                    self.ui.update_status = ui::UpdateUiStatus::UpToDate;
                     if user_initiated {
                         send_toast(
                             "PodsControl is up to date",
@@ -1335,6 +1390,13 @@ impl AppController {
                     }
                 }
                 updater::UpdateStatus::Failed => {
+                    // A failed background check keeps whatever the card showed before.
+                    if user_initiated
+                        || self.ui.update_user_checked
+                        || self.ui.update_status == ui::UpdateUiStatus::Checking
+                    {
+                        self.ui.update_status = ui::UpdateUiStatus::Failed;
+                    }
                     if user_initiated {
                         send_toast(
                             "Couldn't check for updates",
@@ -1344,6 +1406,7 @@ impl AppController {
                 }
             }
         }
+        self.redraw_main();
     }
 
     /// Runs `update.ps1` from the install folder in a visible PowerShell window, or opens the
@@ -1471,17 +1534,6 @@ impl AppController {
                     self.ui.wake_animations(400);
                     self.ensure_anim_timer();
                 }
-                UiAction::OpenSpatialSoundSettings => unsafe {
-                    // Spatial sound (Windows Sonic) is chosen per output device from here.
-                    ShellExecuteW(
-                        self.main_hwnd,
-                        w!("open"),
-                        w!("ms-settings:sound"),
-                        PCWSTR::null(),
-                        PCWSTR::null(),
-                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-                    );
-                },
                 UiAction::SetConversationAwareness(enabled) => {
                     self.state.conversation_awareness = enabled;
                     if let Some(ref bridge) = self.aap_bridge {
@@ -1541,6 +1593,39 @@ impl AppController {
                 }
                 UiAction::RefreshAudioEndpoints => {
                     self.refresh_audio_and_paired_status(true);
+                }
+                // The Updates card shows the result, so no toast for "up to date". GitHub
+                // usually answers within a moment, so "Checking" is held briefly: otherwise
+                // "Up to date" -> "Up to date" looks like the click did nothing.
+                UiAction::CheckForUpdates => {
+                    self.ui.update_checking_until =
+                        Some(Instant::now() + Duration::from_millis(UPDATE_MIN_CHECKING_MS as u64));
+                    self.ui.update_user_checked = true;
+                    unsafe {
+                        SetTimer(
+                            self.main_hwnd,
+                            TIMER_UPDATE_SHOWN,
+                            UPDATE_MIN_CHECKING_MS,
+                            None,
+                        );
+                    }
+                    self.check_for_updates(false);
+                }
+                UiAction::InstallUpdate => self.install_update(),
+                UiAction::OpenBuildCommit => {
+                    if let Some(url) = updater::build_commit_url() {
+                        let url = windows::core::HSTRING::from(url);
+                        unsafe {
+                            ShellExecuteW(
+                                self.main_hwnd,
+                                w!("open"),
+                                &url,
+                                PCWSTR::null(),
+                                PCWSTR::null(),
+                                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                            );
+                        }
+                    }
                 }
                 UiAction::SaveConfig => {
                     self.config.save();
@@ -1735,6 +1820,36 @@ unsafe extern "system" fn main_wnd_proc(
                     .and_then(|o| o.as_mut())
                 {
                     app.on_anim_tick();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_UPDATE_PERIODIC => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    // Not while a manual check is showing its result.
+                    if !app.ui.update_user_checked {
+                        app.check_for_updates(false);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_UPDATE_SHOWN => {
+            let _ = KillTimer(hwnd, TIMER_UPDATE_SHOWN);
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.redraw_main();
                 }
             });
             LRESULT(0)

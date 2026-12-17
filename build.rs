@@ -3,6 +3,8 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
+    embed_git_commit();
+
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let ico_path = out_dir.join("podscontrol.ico");
 
@@ -22,6 +24,40 @@ fn main() {
         if let Err(err) = res.compile() {
             println!("cargo:warning=Could not embed Windows resources: {err}");
         }
+    }
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Exposes the commit being built as `PODS_GIT_COMMIT`, so Settings can link to it.
+/// Builds outside a git checkout simply have no commit to show.
+fn embed_git_commit() {
+    // Rebuild when HEAD moves: a new commit, or a checkout of another branch.
+    for path in ["HEAD", "packed-refs"] {
+        if let Some(p) = git(&["rev-parse", "--git-path", path]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(p) = git(&["rev-parse", "--git-path", &r]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    // CI sets GITHUB_SHA; prefer it when present.
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    let commit = env::var("GITHUB_SHA")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(&["rev-parse", "HEAD"]));
+    if let Some(commit) = commit {
+        println!("cargo:rustc-env=PODS_GIT_COMMIT={commit}");
     }
 }
 

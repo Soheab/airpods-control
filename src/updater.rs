@@ -15,6 +15,18 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub const REPO: &str = "Soheab/airpods-control";
 pub const RELEASES_URL: &str = "https://github.com/Soheab/airpods-control/releases/latest";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Full hash of the commit this build was made from, when it was built from a git checkout.
+pub const BUILD_COMMIT: Option<&str> = option_env!("PODS_GIT_COMMIT");
+
+/// Short form of `BUILD_COMMIT` for display.
+pub fn build_commit_short() -> Option<&'static str> {
+    BUILD_COMMIT.map(|c| &c[..c.len().min(7)])
+}
+
+/// The build's commit on GitHub.
+pub fn build_commit_url() -> Option<String> {
+    BUILD_COMMIT.map(|c| format!("https://github.com/{REPO}/commit/{c}"))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateStatus {

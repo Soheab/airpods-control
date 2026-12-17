@@ -8,3 +8,4 @@ Thumbs.db
 .idea/
 scripts/
 src/bin/
+/dist

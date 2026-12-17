@@ -123,12 +123,14 @@ impl AppConfig {
     /// Refuses to register an executable that lives in a temporary folder (for example when
     /// the exe was started straight from inside the downloaded ZIP), because Windows cleans
     /// those folders and the login entry would then point at a file that no longer exists.
+    /// Also refuses a development build in a Cargo `target` folder, so trying out a build
+    /// does not take over the login entry of the installed copy.
     pub fn sync_startup_registry(&self) {
         #[cfg(target_os = "windows")]
         {
             if self.run_on_startup {
                 if let Ok(exe) = std::env::current_exe() {
-                    if is_temporary_location(&exe) {
+                    if is_temporary_location(&exe) || is_dev_build_location(&exe) {
                         return;
                     }
                     let val = format!("\"{}\" --minimized", exe.display());
@@ -141,6 +143,25 @@ impl AppConfig {
             }
         }
     }
+}
+
+/// True when `path` is a build in a Cargo output folder: `target\{debug,release}\…` or
+/// `target\<triple>\{debug,release}\…`.
+pub fn is_dev_build_location(path: &std::path::Path) -> bool {
+    let dirs: Vec<String> = path
+        .parent()
+        .into_iter()
+        .flat_map(|p| p.components())
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect();
+    let Some(profile) = dirs.last() else {
+        return false;
+    };
+    if profile != "debug" && profile != "release" {
+        return false;
+    }
+    let n = dirs.len();
+    (n >= 2 && dirs[n - 2] == "target") || (n >= 3 && dirs[n - 3] == "target")
 }
 
 /// True when `path` is inside the user's or the system's temp directory.
@@ -243,6 +264,27 @@ mod tests {
         let json = serde_json::to_string(&cfg).expect("serializes");
         let back = AppConfig::from_json(&json).expect("parses");
         assert_eq!(back.aap_overrides.get(&0x1A), Some(&[0x06, 0, 0, 0]));
+    }
+
+    #[test]
+    fn recognises_dev_builds() {
+        use super::is_dev_build_location as dev;
+        use std::path::Path;
+        assert!(dev(Path::new(
+            r"C:\src\pods\target\debug\airpods-control.exe"
+        )));
+        assert!(dev(Path::new(
+            r"C:\src\pods\target\release\airpods-control.exe"
+        )));
+        assert!(dev(Path::new(
+            r"C:\src\pods\target\x86_64-pc-windows-gnullvm\release\airpods-control.exe"
+        )));
+        assert!(!dev(Path::new(
+            r"C:\Users\me\AppData\Local\PodsControl\airpods-control.exe"
+        )));
+        assert!(!dev(Path::new(
+            r"D:\Apps\release\PodsControl-windows-x64.exe"
+        )));
     }
 
     #[test]

@@ -124,6 +124,7 @@ if (Test-Path $cargoToml) {
         $installedExe = Join-Path $installDir "airpods-control.exe"
         Copy-Item -Path $builtExe -Destination $installedExe -Force
         Copy-Item -Path (Join-Path $repoRoot "update.ps1") -Destination (Join-Path $installDir "update.ps1") -Force
+        Copy-Item -Path (Join-Path $repoRoot "uninstall.ps1") -Destination (Join-Path $installDir "uninstall.ps1") -Force
 
         Write-Host "      Installed to: $installedExe" -ForegroundColor Green
 

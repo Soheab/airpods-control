@@ -1,5 +1,5 @@
 //! "Controls" tab: AirPods settings that need the AAP bridge (noise control, press and hold,
-//! Conversation Awareness, ...), plus a shortcut to Windows spatial sound.
+//! Conversation Awareness, ...). Without a bridge there is nothing to show, and the tab is hidden.
 //!
 //! The tab is a list of rows built from what the AirPods have reported, so settings a model
 //! doesn't have are never shown. The same row list drives drawing and hit-testing, and the
@@ -47,7 +47,6 @@ enum Row {
         options: [&'static str; 3],
         value: u8,
     },
-    SpatialSound,
 }
 
 impl Row {
@@ -65,7 +64,6 @@ impl Row {
             Row::Cycle { .. } => 58.0,
             Row::Switch { .. } => 44.0,
             Row::Choice { .. } => 56.0,
-            Row::SpatialSound => 46.0,
         }
     }
 }
@@ -79,22 +77,20 @@ fn mode_label(m: ListeningMode) -> &'static str {
     }
 }
 
+/// Whether the Controls tab has anything to show (it needs the AAP bridge).
+pub(super) fn controls_available(state: &AirPodsState) -> bool {
+    !rows(state).is_empty()
+}
+
+/// Window height that fits the Controls tab, up to the tallest the window gets.
+pub(super) fn controls_window_height(state: &AirPodsState) -> f32 {
+    let (_, content_h) = layout(&rows(state), 0.0);
+    (VIEW.y + content_h + 12.0).min(MAIN_H)
+}
+
 fn rows(state: &AirPodsState) -> Vec<Row> {
     let mut rows = Vec::new();
     if !state.aap_bridge_connected {
-        rows.push(Row::Header("AirPods Controls"));
-        rows.push(Row::Text(
-            "Noise control, press and hold, and the other AirPods settings need an AAP \
-             bridge, because Windows doesn't let apps talk to AirPods directly."
-                .into(),
-        ));
-        rows.push(Row::Text(
-            "Supported bridges: the MagicAAP driver from MagicPods, or a USB serial bridge \
-             such as an ESP32. Battery and ear detection work without one."
-                .into(),
-        ));
-        rows.push(Row::Header("Spatial Audio"));
-        rows.push(Row::SpatialSound);
         return rows;
     }
 
@@ -220,9 +216,6 @@ fn rows(state: &AirPodsState) -> Vec<Row> {
         rows.extend(features);
     }
 
-    rows.push(Row::Header("Spatial Audio"));
-    rows.push(Row::SpatialSound);
-
     if let Some(info) = &state.device_info {
         let mut line = format!("{} · Firmware {}", info.name, info.firmware_version);
         if !info.serial_number.is_empty() {
@@ -266,10 +259,6 @@ fn choice_strip(y: f32) -> RectF {
     RectF::new(ROW_X, y + 22.0, ROW_W, 28.0)
 }
 
-fn spatial_button(y: f32) -> RectF {
-    RectF::new(MAIN_W - 26.0 - 64.0, y + 9.0, 64.0, 28.0)
-}
-
 /// Adaptive level for a pointer x over the slider, in steps of 5 to limit bridge traffic.
 fn adaptive_value(track: RectF, mx: f32) -> u8 {
     let t = ((mx - track.x) / track.w).clamp(0.0, 1.0);
@@ -278,13 +267,16 @@ fn adaptive_value(track: RectF, mx: f32) -> u8 {
 
 impl LiquidUiState {
     pub(super) fn render_controls_tab(&self, p: &D2DPainter, state: &AirPodsState) {
-        p.draw_liquid_card(VIEW, 20.0, self.mouse, 0.0, None);
-
         let rows = rows(state);
-        let max_scroll = {
-            let (_, content_h) = layout(&rows, 0.0);
-            (content_h - VIEW.h).max(0.0)
+        let (_, content_h) = layout(&rows, 0.0);
+        // The card is only as tall as its rows; the window shrinks to match.
+        let card = RectF {
+            h: content_h.min(VIEW.h),
+            ..VIEW
         };
+        p.draw_liquid_card(card, 20.0, self.mouse, 0.0, None);
+
+        let max_scroll = (content_h - VIEW.h).max(0.0);
         let scroll = self.controls_scroll.get().clamp(0.0, max_scroll);
         self.controls_scroll.set(scroll);
         self.controls_max_scroll.set(max_scroll);
@@ -441,26 +433,6 @@ impl LiquidUiState {
                     );
                 }
             }
-            Row::SpatialSound => {
-                p.text(
-                    "Spatial Sound",
-                    RectF::new(ROW_X, y + 5.0, ROW_W - 76.0, 18.0),
-                    TextStyle::BodySemibold,
-                    TXT_PRIMARY,
-                    AlignH::Left,
-                    false,
-                );
-                p.text(
-                    "Apple's head-tracked Spatial Audio needs an Apple device; \
-                     Windows Sonic is the closest on Windows",
-                    RectF::new(ROW_X, y + 22.0, ROW_W - 76.0, 22.0),
-                    TextStyle::CaptionMuted,
-                    TXT_SECONDARY,
-                    AlignH::Left,
-                    true,
-                );
-                self.render_small_pill(p, spatial_button(y), "Open", None);
-            }
         }
     }
 
@@ -530,11 +502,6 @@ impl LiquidUiState {
                     }
                 }
             }
-            Row::SpatialSound => {
-                if spatial_button(y).contains(mx, my) {
-                    actions.push(UiAction::OpenSpatialSoundSettings);
-                }
-            }
             Row::Header(_) | Row::Text(_) => {}
         }
     }
@@ -580,11 +547,10 @@ mod tests {
     }
 
     #[test]
-    fn without_bridge_only_explains_and_offers_spatial_sound() {
+    fn without_bridge_there_is_nothing_to_show() {
         let state = AirPodsState::default();
-        let rows = rows(&state);
-        assert!(rows.iter().any(|r| matches!(r, Row::SpatialSound)));
-        assert!(!rows.iter().any(|r| matches!(r, Row::NoiseModes(_))));
+        assert!(rows(&state).is_empty());
+        assert!(!controls_available(&state));
     }
 
     #[test]
