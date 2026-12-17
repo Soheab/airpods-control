@@ -1,43 +1,63 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 fn main() {
+    embed_git_commit();
+
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let ico_path = out_dir.join("podscontrol.ico");
-    let rc_path = out_dir.join("podscontrol.rc");
-    let res_path = out_dir.join("podscontrol.res");
 
     // 1. Generate crisp 64x64 4x4 supersampled 32-bit ARGB .ico file
     let ico_bytes = generate_ico_64x64();
     fs::write(&ico_path, &ico_bytes).expect("write podscontrol.ico");
 
-    // 2. Write Win32 resource script referencing icon ID 1
-    let rc_content = format!(
-        "1 ICON \"{}\"\n",
-        ico_path.to_string_lossy().replace('\\', "/")
-    );
-    fs::write(&rc_path, rc_content).expect("write podscontrol.rc");
-
-    // 3. Compile resource with LLVM-MinGW windres (already installed by setup.ps1)
-    let windres_candidates = ["x86_64-w64-mingw32-windres", "windres", "llvm-windres"];
-    for tool in windres_candidates {
-        if let Ok(status) = Command::new(tool)
-            .args([
-                rc_path.to_str().unwrap(),
-                "-O",
-                "coff",
-                "-o",
-                res_path.to_str().unwrap(),
-            ])
-            .status()
-        {
-            if status.success() {
-                println!("cargo:rustc-link-arg={}", res_path.display());
-                break;
-            }
+    // 2. Embed the icon (resource ID 1, used by LoadIconW) and version information.
+    //    winresource picks rc.exe on MSVC and windres on GNU toolchains.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon_with_id(ico_path.to_str().expect("utf-8 OUT_DIR"), "1")
+            .set("ProductName", "PodsControl")
+            .set("FileDescription", "PodsControl")
+            .set("OriginalFilename", "airpods-control.exe")
+            .set("LegalCopyright", "MIT License");
+        if let Err(err) = res.compile() {
+            println!("cargo:warning=Could not embed Windows resources: {err}");
         }
+    }
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(out.stdout).ok()?.trim().to_owned();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Exposes the commit being built as `PODS_GIT_COMMIT`, so Settings can link to it.
+/// Builds outside a git checkout simply have no commit to show.
+fn embed_git_commit() {
+    // Rebuild when HEAD moves: a new commit, or a checkout of another branch.
+    for path in ["HEAD", "packed-refs"] {
+        if let Some(p) = git(&["rev-parse", "--git-path", path]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(p) = git(&["rev-parse", "--git-path", &r]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    // CI sets GITHUB_SHA; prefer it when present.
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    let commit = env::var("GITHUB_SHA")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(&["rev-parse", "HEAD"]));
+    if let Some(commit) = commit {
+        println!("cargo:rustc-env=PODS_GIT_COMMIT={commit}");
     }
 }
 

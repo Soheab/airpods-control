@@ -6,7 +6,7 @@
 //!
 //! Both backends post zero-polling Win32 wakeups (`PostMessageW`) whenever an AAP event arrives.
 
-use crate::protocol::{aap_packets, parse_aap_packet, AapEvent, ListeningMode};
+use crate::protocol::{aap_packets, control, parse_aap_packet, AapEvent, ListeningMode};
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
@@ -25,8 +25,8 @@ use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_OVERLAPPED,
     FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Device interface GUID exposed by MagicAAP (`{9eec98bb-3c54-45d4-a843-7900c4635e08}`).
@@ -37,8 +37,8 @@ pub const LOCAL_AAP_PIPE_NAME: &str = r"\\.\pipe\PodsControlAap";
 
 #[derive(Debug, Clone)]
 pub enum BridgeCommand {
-    SetListeningMode(ListeningMode),
-    SetConversationAwareness(bool),
+    /// Set AAP control `id` (see `protocol::control`) to `data`.
+    SetControl(u8, [u8; 4]),
     Disconnect,
 }
 
@@ -100,7 +100,8 @@ impl AapSerialBridge {
                 );
 
                 if required_size > 4 && required_size < 4096 {
-                    let mut buf = vec![0u8; required_size as usize];
+                    // Back the buffer with u32s so the struct pointer is correctly aligned.
+                    let mut buf = vec![0u32; (required_size as usize).div_ceil(4)];
                     let detail_ptr = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
                     (*detail_ptr).cbSize =
                         std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
@@ -116,7 +117,7 @@ impl AapSerialBridge {
                     .is_ok()
                     {
                         // Extract null-terminated UTF-16 DevicePath starting at offset 4 (`cbSize` is u32)
-                        let path_ptr = buf.as_ptr().add(4) as *const u16;
+                        let path_ptr = (buf.as_ptr() as *const u8).add(4) as *const u16;
                         let max_u16 = (required_size as usize - 4) / 2;
                         let mut wide = Vec::with_capacity(max_u16);
                         for i in 0..max_u16 {
@@ -240,13 +241,19 @@ impl AapSerialBridge {
     }
 
     pub fn set_listening_mode(&self, mode: ListeningMode) {
-        let _ = self.cmd_tx.send(BridgeCommand::SetListeningMode(mode));
+        self.set_control(control::LISTENING_MODE, [mode as u8, 0, 0, 0]);
     }
 
     pub fn set_conversation_awareness(&self, enabled: bool) {
-        let _ = self
-            .cmd_tx
-            .send(BridgeCommand::SetConversationAwareness(enabled));
+        self.set_control(
+            control::CONVERSATION_AWARENESS,
+            [control::flag_byte(enabled), 0, 0, 0],
+        );
+    }
+
+    /// Sets any AAP control setting.
+    pub fn set_control(&self, id: u8, data: [u8; 4]) {
+        let _ = self.cmd_tx.send(BridgeCommand::SetControl(id, data));
     }
 
     pub fn disconnect(&self) {
@@ -296,7 +303,9 @@ fn write_overlapped(handle: HANDLE, data: &[u8]) -> bool {
             if wait == WAIT_OBJECT_0 {
                 GetOverlappedResult(handle, &ov, &mut written, false).is_ok()
             } else {
+                // Wait for the cancelled write to finish before `ov` goes out of scope.
                 let _ = CancelIoEx(handle, Some(&ov));
+                let _ = GetOverlappedResult(handle, &ov, &mut written, true);
                 false
             }
         } else {
@@ -348,14 +357,8 @@ fn run_magicaap_worker(
     loop {
         // 1. Dispatch outgoing ANC / Conversation Awareness commands
         match cmd_rx.try_recv() {
-            Ok(BridgeCommand::SetListeningMode(mode)) => {
-                let pkt = aap_packets::set_listening_mode(mode);
-                if !write_overlapped(handle, &pkt) {
-                    break;
-                }
-            }
-            Ok(BridgeCommand::SetConversationAwareness(enabled)) => {
-                let pkt = aap_packets::set_conversation_awareness(enabled);
+            Ok(BridgeCommand::SetControl(id, data)) => {
+                let pkt = aap_packets::control(id, data);
                 if !write_overlapped(handle, &pkt) {
                     break;
                 }
@@ -372,7 +375,12 @@ fn run_magicaap_worker(
                     ..Default::default()
                 };
                 let mut bytes_read: u32 = 0;
-                match ReadFile(handle, Some(&mut chunk), Some(&mut bytes_read), Some(&mut ov)) {
+                match ReadFile(
+                    handle,
+                    Some(&mut chunk),
+                    Some(&mut bytes_read),
+                    Some(&mut ov),
+                ) {
                     Ok(()) => {
                         if bytes_read > 0 {
                             rx_buf.extend_from_slice(&chunk[..bytes_read as usize]);
@@ -391,20 +399,18 @@ fn run_magicaap_worker(
                 }
             }
 
-            if read_pending {
-                if WaitForSingleObject(read_event, 80) == WAIT_OBJECT_0 {
-                    let mut bytes_read: u32 = 0;
-                    if GetOverlappedResult(handle, &ov, &mut bytes_read, false).is_ok() {
-                        read_pending = false;
-                        if bytes_read > 0 {
-                            rx_buf.extend_from_slice(&chunk[..bytes_read as usize]);
-                            if drain_aap_frames(&mut rx_buf, &status_tx) {
-                                notify_ui(notify_hwnd, wake_msg);
-                            }
+            if read_pending && WaitForSingleObject(read_event, 80) == WAIT_OBJECT_0 {
+                let mut bytes_read: u32 = 0;
+                if GetOverlappedResult(handle, &ov, &mut bytes_read, false).is_ok() {
+                    read_pending = false;
+                    if bytes_read > 0 {
+                        rx_buf.extend_from_slice(&chunk[..bytes_read as usize]);
+                        if drain_aap_frames(&mut rx_buf, &status_tx) {
+                            notify_ui(notify_hwnd, wake_msg);
                         }
-                    } else {
-                        break;
                     }
+                } else {
+                    break;
                 }
             }
         }
@@ -412,7 +418,10 @@ fn run_magicaap_worker(
 
     unsafe {
         if read_pending {
+            // The kernel still owns `chunk` and `ov` until the cancelled read completes.
+            let mut ignored: u32 = 0;
             let _ = CancelIoEx(handle, Some(&ov));
+            let _ = GetOverlappedResult(handle, &ov, &mut ignored, true);
         }
         let _ = CloseHandle(read_event);
         let _ = CloseHandle(handle);
@@ -447,14 +456,8 @@ fn run_serial_worker(
 
     loop {
         match cmd_rx.try_recv() {
-            Ok(BridgeCommand::SetListeningMode(mode)) => {
-                let pkt = aap_packets::set_listening_mode(mode);
-                if write_framed(&mut *port, &pkt).is_err() {
-                    break;
-                }
-            }
-            Ok(BridgeCommand::SetConversationAwareness(enabled)) => {
-                let pkt = aap_packets::set_conversation_awareness(enabled);
+            Ok(BridgeCommand::SetControl(id, data)) => {
+                let pkt = aap_packets::control(id, data);
                 if write_framed(&mut *port, &pkt).is_err() {
                     break;
                 }

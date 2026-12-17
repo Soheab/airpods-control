@@ -1,8 +1,8 @@
 [package]
 name = "airpods-control"
-version = "0.2.0"
+version = "0.1.0"
 edition = "2021"
-description = "Apple Liquid Glass AirPods Controller for Windows — Ultra-Low RAM (<15MB), Zero Kernel Drivers"
+description = "Native Windows companion app for AirPods: battery, ear detection, and audio controls"
 authors = ["Soheab"]
 license = "MIT"
 
@@ -38,6 +38,9 @@ windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Pipes",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Web_Http",
+    "Web_Http_Headers",
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_Controls",
@@ -49,9 +52,6 @@ windows = { version = "0.58", features = [
 ] }
 windows-core = "0.58"
 
-# Pure-Rust native WinUSB client (talks directly to Windows' built-in winusb.dll, zero libusb DLLs)
-nusb = "0.1"
-futures-lite = "2.6"
 
 # Optional USB-Serial / ESP32 AAP Bridge (100% user-space COM port for ANC & Conversation Awareness)
 serialport = { version = "4.6", default-features = false }
@@ -60,6 +60,9 @@ serialport = { version = "4.6", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 directories = "5.0"
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = "z"

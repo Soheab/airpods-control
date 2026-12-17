@@ -32,8 +32,7 @@ fn create_sized_hicon(
     let pod_rgb: (f32, f32, f32) = if connected {
         (248.0, 251.0, 255.0)
     } else {
-        (145.0, 156, 178)
-            .into_f32()
+        (145.0, 156, 178).into_f32()
     };
 
     let bar_rgb: Option<(f32, f32, f32)> = battery.map(|pct| {
@@ -65,7 +64,7 @@ fn create_sized_hicon(
                     let x = (px as f32 + (sx as f32 + 0.5) * 0.25) * inv_scale;
                     let y = (py as f32 + (sy as f32 + 0.5) * 0.25) * inv_scale;
 
-                    let ( mut r, mut g, mut b, mut a ) = (0.0, 0.0, 0.0, 0.0);
+                    let (mut r, mut g, mut b, mut a) = (0.0, 0.0, 0.0, 0.0);
 
                     // 1. Rounded squircle dark-glass badge (center 16,16, half-size 14.5, radius 7.0)
                     let d_bg = sdf_rounded_box(x - 16.0, y - 16.0, 14.5, 14.5, 7.2);
@@ -105,9 +104,8 @@ fn create_sized_hicon(
                         a = 255.0;
 
                         // Acoustic black speaker dot
-                        let d_vent = hypot(x - 12.0, y - 10.0)
-                            .min(hypot(x - 20.0, y - 10.0))
-                            - 1.05;
+                        let d_vent =
+                            hypot(x - 12.0, y - 10.0).min(hypot(x - 20.0, y - 10.0)) - 1.05;
                         if d_vent <= 0.0 {
                             r = 24.0;
                             g = 28.0;
@@ -167,8 +165,7 @@ fn create_sized_hicon(
 
         let hdc = GetDC(None);
         let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-        let hbm_color =
-            CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0).ok()?;
+        let hbm_color = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0).ok()?;
         ReleaseDC(None, hdc);
 
         if bits_ptr.is_null() {

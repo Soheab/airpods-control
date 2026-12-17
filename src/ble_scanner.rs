@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 #[derive(Debug, Clone)]
 pub struct BleAdvertisementUpdate {
     pub rssi: i16,
+    /// Advertising (random, rotating) Bluetooth address of the sender.
+    pub address: u64,
     pub report: BleProximityReport,
 }
 
@@ -27,10 +29,14 @@ pub struct SafeBleScanner {
 
 impl SafeBleScanner {
     /// Starts passive user-space BLE scanning filtered strictly to Apple Company ID (`0x004C`).
+    ///
+    /// `stopped_msg` is posted to `notify_hwnd` if the watcher stops on its own, for example
+    /// when Bluetooth is turned off or the PC resumes from sleep.
     pub fn start(
         tx: Sender<BleAdvertisementUpdate>,
         notify_hwnd: isize,
         wake_msg: u32,
+        stopped_msg: u32,
     ) -> windows::core::Result<Self> {
         let watcher = BluetoothLEAdvertisementWatcher::new()?;
         // Passive mode listens in controller hardware without transmitting scan requests
@@ -49,7 +55,9 @@ impl SafeBleScanner {
             }
         }
         if let Ok(sig) = watcher.SignalStrengthFilter() {
-            if let Ok(pv) = PropertyValue::CreateTimeSpan(TimeSpan { Duration: 5_000_000 }) {
+            if let Ok(pv) = PropertyValue::CreateTimeSpan(TimeSpan {
+                Duration: 5_000_000,
+            }) {
                 if let Ok(ts_ref) = pv.cast::<IReference<TimeSpan>>() {
                     let _ = sig.SetSamplingInterval(&ts_ref); // 0.5s snappy hardware sampling throttle
                 }
@@ -62,6 +70,7 @@ impl SafeBleScanner {
         >::new(move |_sender, args| {
             if let Some(args) = args.as_ref() {
                 let rssi = args.RawSignalStrengthInDBm().unwrap_or(-127);
+                let address = args.BluetoothAddress().unwrap_or(0);
                 if let Ok(adv) = args.Advertisement() {
                     if let Ok(mfg_list) = adv.GetManufacturerDataByCompanyId(APPLE_COMPANY_ID) {
                         let count = mfg_list.Size().unwrap_or(0);
@@ -74,32 +83,31 @@ impl SafeBleScanner {
                                         if (9..=64).contains(&len) {
                                             let mut bytes = vec![0u8; len];
                                             if reader.ReadBytes(&mut bytes).is_ok() {
-                                                if rssi >= -80 {
-                                                    if let Some(report) =
-                                                        parse_apple_ble_payload(&bytes)
+                                                if let Some(report) =
+                                                    parse_apple_ble_payload(&bytes)
+                                                {
+                                                    if !matches!(
+                                                        report.model,
+                                                        crate::protocol::AirPodsModel::Unknown(_)
+                                                    ) && tx
+                                                        .send(BleAdvertisementUpdate {
+                                                            rssi,
+                                                            address,
+                                                            report,
+                                                        })
+                                                        .is_ok()
+                                                        && notify_hwnd != 0
                                                     {
-                                                        if !matches!(
-                                                            report.model,
-                                                            crate::protocol::AirPodsModel::Unknown(_)
-                                                        ) && tx
-                                                                .send(BleAdvertisementUpdate {
-                                                                    rssi,
-                                                                    report,
-                                                                })
-                                                                .is_ok()
-                                                            && notify_hwnd != 0
-                                                        {
-                                                            unsafe {
-                                                                let _ = PostMessageW(
-                                                                    HWND(
-                                                                        notify_hwnd
-                                                                            as *mut std::ffi::c_void,
-                                                                    ),
-                                                                    wake_msg,
-                                                                    WPARAM(0),
-                                                                    LPARAM(0),
-                                                                );
-                                                            }
+                                                        unsafe {
+                                                            let _ = PostMessageW(
+                                                                HWND(
+                                                                    notify_hwnd
+                                                                        as *mut std::ffi::c_void,
+                                                                ),
+                                                                wake_msg,
+                                                                WPARAM(0),
+                                                                LPARAM(0),
+                                                            );
                                                         }
                                                     }
                                                 }
@@ -116,9 +124,31 @@ impl SafeBleScanner {
         });
 
         watcher.Received(&handler)?;
+
+        let stopped_handler = TypedEventHandler::<
+            BluetoothLEAdvertisementWatcher,
+            windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStoppedEventArgs,
+        >::new(move |_, _| {
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(notify_hwnd as *mut std::ffi::c_void),
+                    stopped_msg,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            Ok(())
+        });
+        watcher.Stopped(&stopped_handler)?;
         watcher.Start()?;
 
         Ok(Self { watcher })
+    }
+
+    /// True while the watcher is scanning (or about to).
+    pub fn is_running(&self) -> bool {
+        use windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStatus as S;
+        matches!(self.watcher.Status(), Ok(S::Started) | Ok(S::Created))
     }
 
     pub fn stop(&self) {

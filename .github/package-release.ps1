@@ -5,6 +5,8 @@ $notices = Join-Path $package 'third-party-licenses'
 New-Item -ItemType Directory -Force -Path $notices | Out-Null
 Copy-Item 'target/release/airpods-control.exe' (Join-Path $package 'PodsControl-windows-x64.exe')
 Copy-Item 'LICENSE' $package
+Copy-Item 'update.ps1' $package
+Copy-Item 'uninstall.ps1' $package
 
 $metadataJson = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc
 if ($LASTEXITCODE -ne 0) {

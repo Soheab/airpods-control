@@ -1,6 +1,6 @@
 //! Apple Continuity BLE Proximity Pairing (`0x004C` / `0x07`) & AAP (`PSM 0x1001`) Protocol Engine.
 //!
-//! 100% pure Rust, zero unsafe code, unit-tested parser and packet builder.
+//! Pure Rust parser and packet builder with no `unsafe` code.
 
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -126,6 +126,16 @@ impl ListeningMode {
         }
     }
 
+    /// Bit for this mode in the press-and-hold cycle mask ([`control::LISTENING_MODE_CYCLE`]).
+    pub fn cycle_bit(&self) -> u8 {
+        match self {
+            Self::Off => 0x01,
+            Self::NoiseCancellation => 0x02,
+            Self::Transparency => 0x04,
+            Self::Adaptive => 0x08,
+        }
+    }
+
     pub fn next_cycle(&self, supports_adaptive: bool) -> Self {
         match self {
             Self::NoiseCancellation => Self::Transparency,
@@ -163,6 +173,9 @@ pub struct AirPodsState {
     pub right_in_case: bool,
     pub case_lid_open: bool,
     pub lid_open_counter: u8,
+    /// Whether the left bud is the primary (the one that talks to the host). AAP ear-detection
+    /// reports primary/secondary, so this maps them to left/right. Learned from BLE.
+    pub primary_is_left: bool,
     pub rssi: i16,
     /// Connected to Windows audio stack.
     pub connected_audio: bool,
@@ -174,6 +187,10 @@ pub struct AirPodsState {
     pub media_playing: bool,
     /// Connected to optional user-space AAP bridge for ANC / Conversation Awareness.
     pub aap_bridge_connected: bool,
+    /// Settings reported over the AAP bridge.
+    pub aap_settings: AapSettings,
+    /// Firmware and serial numbers reported over the AAP bridge.
+    pub device_info: Option<DeviceInfo>,
     pub listening_mode: ListeningMode,
     pub conversation_awareness: bool,
     pub conversation_speaking_active: bool,
@@ -197,6 +214,7 @@ impl Default for AirPodsState {
             right_in_case: false,
             case_lid_open: false,
             lid_open_counter: 0,
+            primary_is_left: true,
             rssi: -100,
             connected_audio: false,
             is_default_output: false,
@@ -204,6 +222,8 @@ impl Default for AirPodsState {
             airpods_muted: false,
             media_playing: false,
             aap_bridge_connected: false,
+            aap_settings: AapSettings::default(),
+            device_info: None,
             listening_mode: ListeningMode::NoiseCancellation,
             conversation_awareness: false,
             conversation_speaking_active: false,
@@ -237,6 +257,9 @@ pub struct BleProximityReport {
     pub left_in_ear: bool,
     pub right_in_ear: bool,
     pub lid_open_counter: u8,
+    /// The advertising (primary) bud is the left one. In-ear bit 1 belongs to this bud and
+    /// bit 3 to the other, which is why the in-ear flags swap together with the batteries.
+    pub primary_is_left: bool,
 }
 
 /// Decodes a 4-bit BLE battery nibble (`0x0..=0xF`) to `Option<u8>` (`0..=100`).
@@ -250,14 +273,15 @@ fn decode_ble_battery_nibble(nibble: u8) -> Option<u8> {
 
 /// Parses raw manufacturer data payload (excluding the 2-byte `0x004C` Company ID, as delivered by WinRT `BluetoothLEManufacturerData.Data`).
 ///
-/// Expected layout (25 bytes, starting with `0x07, 0x19`):
-/// - `data[0]`: `0x07` (Proximity Pairing type)
-/// - `data[1]`: `0x19` (25 bytes remaining / sub-length)
-/// - `data[2..=3]`: Model ID (`u16` big-endian, e.g., `[0x0E, 0x20]` -> `0x0E20`)
-/// - `data[4]`: Status / Orientation (`bit 5` / `0x20` = `is_flipped`, `bit 1` & `bit 3` = in-ear flags)
-/// - `data[5]`: Pod batteries (`high nibble` = pod A, `low nibble` = pod B)
-/// - `data[6]`: Charging flags (`high nibble`: bit 0 = pod A, bit 1 = pod B, bit 2 = case) & Case battery (`low nibble`)
-/// - `data[7]`: Lid open counter (`bits 0..=2` or full byte counter)
+/// Expected layout (the full buffer prefixed with `4C 00` is also accepted):
+/// - `[0]`: `0x07` (Proximity Pairing type)
+/// - `[1]`: `0x19` (remaining length)
+/// - `[2]`: prefix byte (`0x01` / `0x00`)
+/// - `[3..=4]`: Model ID (`u16` big-endian, e.g. `[0x0E, 0x20]` -> `0x0E20`)
+/// - `[5]`: status: bit 5 (`0x20`) clear = flipped orientation, bits 1 and 3 = in-ear flags
+/// - `[6]`: pod batteries (high and low nibble)
+/// - `[7]`: charging flags (high nibble: bit 0/1 = pods, bit 2 = case) and case battery (low nibble)
+/// - `[8]`: lid open counter
 pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
     // Allow either raw payload starting at 0x07 or full buffer prefixed with 4C 00
     let payload = if data.len() >= 27 && data[0] == 0x4C && data[1] == 0x00 {
@@ -276,13 +300,8 @@ pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
     let model_id = u16::from_be_bytes([payload[3], payload[4]]);
     let model = AirPodsModel::from_model_id(model_id);
 
-    // Byte 5: high nibble (char 10) has flip bit (bit 1 of nibble = 0x20 of byte? Wait: char 10 is bits 4..7 of byte 5:
-    // In OpenPods: isFlipped = (Integer.parseInt(""+str.charAt(10), 16) & 0x02) == 0 !
-    // Wait: let's check OpenPods exact logic!
-    // In OpenPods:
-    // char 10 is high nibble of payload[5], char 11 is low nibble of payload[5].
-    // Bit 1 of char 10 is bit 5 (`0x20`) of payload[5]: `(nibble10 & 0x02) == 0` means flipped when bit 5 is 0!
-    // And in-ear bits are in char 11 (low nibble of payload[5]): bit 1 (`0x02`) and bit 3 (`0x08`).
+    // Byte 5: the high nibble's bit 1 (`0x20`) is clear when the buds are flipped (same rule
+    // as OpenPods). The low nibble holds the in-ear flags in bits 1 (`0x02`) and 3 (`0x08`).
     let status = payload[5];
     let nibble_10 = (status >> 4) & 0x0F;
     let nibble_11 = status & 0x0F;
@@ -337,6 +356,7 @@ pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
         left_in_ear,
         right_in_ear,
         lid_open_counter,
+        primary_is_left: !is_flipped,
     })
 }
 
@@ -359,10 +379,133 @@ pub enum AapEvent {
     ListeningModeChanged(ListeningMode),
     ConversationAwarenessEnabled(bool),
     ConversationSpeaking(bool),
+    /// Any other control setting (opcode `0x0009`), as reported by the AirPods on connect and
+    /// whenever it changes. See [`control`] for the ids.
+    ControlChanged {
+        id: u8,
+        data: [u8; 4],
+    },
+    /// Device information (opcode `0x001D`), sent once by the AirPods after connecting.
+    DeviceInfo(DeviceInfo),
+}
+
+/// Identifiers of AAP control settings (opcode `0x0009`, first body byte).
+///
+/// On/off settings use `0x01` for on and `0x02` for off.
+pub mod control {
+    /// Microphone: `0x00` automatic, `0x01` always right, `0x02` always left.
+    pub const MIC_MODE: u8 = 0x01;
+    /// Automatic ear detection on the AirPods themselves.
+    pub const EAR_DETECTION: u8 = 0x0A;
+    pub const LISTENING_MODE: u8 = 0x0D;
+    /// Press speed: `0x00` default, `0x01` slower, `0x02` slowest.
+    pub const PRESS_SPEED: u8 = 0x17;
+    /// Press-and-hold duration: `0x00` default, `0x01` shorter, `0x02` shortest.
+    pub const PRESS_HOLD_DURATION: u8 = 0x18;
+    /// Bitmask of the modes press-and-hold cycles through (see [`super::ListeningMode::cycle_bit`]).
+    pub const LISTENING_MODE_CYCLE: u8 = 0x1A;
+    /// Noise control with one AirPod in.
+    pub const ONE_BUD_NOISE_CONTROL: u8 = 0x1B;
+    /// Volume swipe duration: `0x00` default, `0x01` longer, `0x02` longest.
+    pub const VOLUME_SWIPE_DURATION: u8 = 0x23;
+    pub const VOLUME_SWIPE: u8 = 0x25;
+    pub const PERSONALIZED_VOLUME: u8 = 0x26;
+    pub const CONVERSATION_AWARENESS: u8 = 0x28;
+    /// Adaptive mode noise level, `0..=100` (more passthrough at 0, more filtering at 100).
+    pub const ADAPTIVE_NOISE_LEVEL: u8 = 0x2E;
+    /// Sounds from the case speaker.
+    pub const CASE_TONES: u8 = 0x31;
+    /// Whether "Off" is offered as a listening mode.
+    pub const ALLOW_OFF_MODE: u8 = 0x34;
+
+    pub const ON: u8 = 0x01;
+    pub const OFF: u8 = 0x02;
+
+    /// Decodes an on/off setting value.
+    pub fn flag(value: u8) -> Option<bool> {
+        match value {
+            ON => Some(true),
+            OFF => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn flag_byte(on: bool) -> u8 {
+        if on {
+            ON
+        } else {
+            OFF
+        }
+    }
+}
+
+/// Settings the AirPods have reported over AAP, keyed by [`control`] id. Only settings the
+/// AirPods actually sent are present, so the UI can hide what a model doesn't support.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AapSettings {
+    values: std::collections::BTreeMap<u8, [u8; 4]>,
+}
+
+impl AapSettings {
+    pub fn apply(&mut self, id: u8, data: [u8; 4]) {
+        self.values.insert(id, data);
+    }
+
+    pub fn get(&self, id: u8) -> Option<[u8; 4]> {
+        self.values.get(&id).copied()
+    }
+
+    /// First data byte of a setting.
+    pub fn value(&self, id: u8) -> Option<u8> {
+        self.get(id).map(|d| d[0])
+    }
+
+    /// An on/off setting.
+    pub fn flag(&self, id: u8) -> Option<bool> {
+        self.value(id).and_then(control::flag)
+    }
+
+    pub fn clear(&mut self) {
+        self.values.clear();
+    }
+}
+
+/// Device information strings from opcode `0x001D`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub model_number: String,
+    pub serial_number: String,
+    pub firmware_version: String,
+    pub left_serial: String,
+    pub right_serial: String,
+}
+
+impl DeviceInfo {
+    /// The body is a run of NUL-separated strings: name, model number, manufacturer,
+    /// serial number, firmware version, a second version, hardware revision, updater app
+    /// version, left bud serial, right bud serial, and then data we don't use.
+    fn parse(body: &[u8]) -> Option<Self> {
+        // Skip any leading non-text bytes before the name.
+        let start = body.iter().position(|b| b.is_ascii_graphic())?;
+        let fields: Vec<String> = body[start..]
+            .split(|b| *b == 0)
+            .map(|s| String::from_utf8_lossy(s).trim().to_string())
+            .collect();
+        let get = |i: usize| fields.get(i).cloned().unwrap_or_default();
+        let info = Self {
+            name: get(0),
+            model_number: get(1),
+            serial_number: get(3),
+            firmware_version: get(4),
+            left_serial: get(8),
+            right_serial: get(9),
+        };
+        (!info.name.is_empty()).then_some(info)
+    }
 }
 
 pub mod aap_packets {
-    use super::ListeningMode;
 
     /// Initial AAP L2CAP handshake packet.
     pub const HANDSHAKE: [u8; 16] = [
@@ -376,32 +519,13 @@ pub mod aap_packets {
     ];
 
     /// Subscribes to battery, ear-detection, ANC, and conversation notifications (`Opcode 0x000F`).
-    pub const SUBSCRIBE_NOTIFICATIONS: [u8; 10] = [
-        0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFE, 0xFF,
-    ];
+    pub const SUBSCRIBE_NOTIFICATIONS: [u8; 10] =
+        [0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFE, 0xFF];
 
-    /// Builds an AAP Control packet (`Opcode 0x0009`, ID `0x0D`) to switch ANC / Transparency / Adaptive / Off.
-    pub fn set_listening_mode(mode: ListeningMode) -> [u8; 11] {
+    /// Builds an AAP control packet (opcode `0x0009`) setting control `id` to `data`.
+    pub fn control(id: u8, data: [u8; 4]) -> [u8; 11] {
         [
-            0x04,
-            0x00,
-            0x04,
-            0x00,
-            0x09,
-            0x00,
-            0x0D,
-            mode as u8,
-            0x00,
-            0x00,
-            0x00,
-        ]
-    }
-
-    /// Builds an AAP Control packet (`Opcode 0x0009`, ID `0x28`) to toggle Conversation Awareness.
-    pub fn set_conversation_awareness(enabled: bool) -> [u8; 11] {
-        let flag = if enabled { 0x01 } else { 0x02 };
-        [
-            0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x28, flag, 0x00, 0x00, 0x00,
+            0x04, 0x00, 0x04, 0x00, 0x09, 0x00, id, data[0], data[1], data[2], data[3],
         ]
     }
 }
@@ -459,17 +583,25 @@ pub fn parse_aap_packet(packet: &[u8]) -> Option<AapEvent> {
                 secondary_in_ear: body[1] == 0x00,
             })
         }
-        // Control command echo / notification: [control_id] [value] ...
+        // Control command echo / notification: [control_id] [data0..=data3]
         0x0009 => {
             if body.len() < 2 {
                 return None;
             }
+            let mut data = [0u8; 4];
+            let n = (body.len() - 1).min(4);
+            data[..n].copy_from_slice(&body[1..1 + n]);
             match body[0] {
-                0x0D => ListeningMode::from_byte(body[1]).map(AapEvent::ListeningModeChanged),
-                0x28 => Some(AapEvent::ConversationAwarenessEnabled(body[1] == 0x01)),
-                _ => None,
+                control::LISTENING_MODE => {
+                    ListeningMode::from_byte(body[1]).map(AapEvent::ListeningModeChanged)
+                }
+                control::CONVERSATION_AWARENESS => Some(AapEvent::ConversationAwarenessEnabled(
+                    body[1] == control::ON,
+                )),
+                id => Some(AapEvent::ControlChanged { id, data }),
             }
         }
+        0x001D => DeviceInfo::parse(body).map(AapEvent::DeviceInfo),
         // Conversation Awareness live speaking trigger: 02 00 01 [level]
         0x004B => {
             if body.len() < 4 {
@@ -477,7 +609,9 @@ pub fn parse_aap_packet(packet: &[u8]) -> Option<AapEvent> {
             }
             let stage = body[3];
             // 0x01 / 0x02 = user speaking (duck volume), >= 0x03 = ended (restore volume)
-            Some(AapEvent::ConversationSpeaking(stage == 0x01 || stage == 0x02))
+            Some(AapEvent::ConversationSpeaking(
+                stage == 0x01 || stage == 0x02,
+            ))
         }
         _ => None,
     }
@@ -509,6 +643,7 @@ mod tests {
         assert!(parsed.left_in_ear);
         assert!(parsed.right_in_ear);
         assert_eq!(parsed.lid_open_counter, 3);
+        assert!(parsed.primary_is_left);
     }
 
     #[test]
@@ -524,6 +659,7 @@ mod tests {
         assert_eq!(parsed.case_battery, None);
         assert!(!parsed.left_in_ear);
         assert!(parsed.right_in_ear);
+        assert!(!parsed.primary_is_left);
     }
 
     #[test]
@@ -543,10 +679,102 @@ mod tests {
             }
         );
 
-        let anc_pkt = aap_packets::set_listening_mode(ListeningMode::Adaptive);
+        let anc_pkt = aap_packets::control(
+            control::LISTENING_MODE,
+            [ListeningMode::Adaptive as u8, 0, 0, 0],
+        );
+        assert_eq!(
+            anc_pkt,
+            [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x0D, 0x04, 0x00, 0x00, 0x00]
+        );
         assert_eq!(
             parse_aap_packet(&anc_pkt),
             Some(AapEvent::ListeningModeChanged(ListeningMode::Adaptive))
         );
+    }
+
+    #[test]
+    fn builds_control_packets() {
+        assert_eq!(
+            aap_packets::control(
+                control::CONVERSATION_AWARENESS,
+                [control::flag_byte(false), 0, 0, 0]
+            ),
+            [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x28, 0x02, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            aap_packets::control(control::ADAPTIVE_NOISE_LEVEL, [50, 0, 0, 0]),
+            [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x2E, 50, 0x00, 0x00, 0x00]
+        );
+    }
+
+    #[test]
+    fn parses_other_control_settings() {
+        let pkt = aap_packets::control(control::LISTENING_MODE_CYCLE, [0x0E, 0, 0, 0]);
+        let ev = parse_aap_packet(&pkt).expect("control event");
+        assert_eq!(
+            ev,
+            AapEvent::ControlChanged {
+                id: control::LISTENING_MODE_CYCLE,
+                data: [0x0E, 0, 0, 0]
+            }
+        );
+
+        // Short control packets are padded with zeros.
+        let short = [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x0A, 0x01];
+        assert_eq!(
+            parse_aap_packet(&short),
+            Some(AapEvent::ControlChanged {
+                id: control::EAR_DETECTION,
+                data: [0x01, 0, 0, 0]
+            })
+        );
+
+        let mut settings = AapSettings::default();
+        settings.apply(control::EAR_DETECTION, [0x02, 0, 0, 0]);
+        assert_eq!(settings.flag(control::EAR_DETECTION), Some(false));
+        assert_eq!(settings.flag(control::VOLUME_SWIPE), None);
+    }
+
+    #[test]
+    fn cycle_bits_match_the_mask_layout() {
+        let all = ListeningMode::Off.cycle_bit()
+            | ListeningMode::NoiseCancellation.cycle_bit()
+            | ListeningMode::Transparency.cycle_bit()
+            | ListeningMode::Adaptive.cycle_bit();
+        assert_eq!(all, 0x0F);
+        assert_eq!(
+            ListeningMode::NoiseCancellation.cycle_bit() | ListeningMode::Transparency.cycle_bit(),
+            0x06
+        );
+    }
+
+    #[test]
+    fn parses_device_info() {
+        let mut pkt = vec![0x04, 0x00, 0x04, 0x00, 0x1D, 0x00, 0x02, 0x00];
+        for field in [
+            "Soheab's AirPods Pro",
+            "A3048",
+            "Apple Inc.",
+            "SERIAL123",
+            "7A305",
+            "7A305",
+            "1.0.0",
+            "com.apple.accessory.updater.app.71",
+            "LEFT456",
+            "RIGHT789",
+        ] {
+            pkt.extend_from_slice(field.as_bytes());
+            pkt.push(0);
+        }
+        let Some(AapEvent::DeviceInfo(info)) = parse_aap_packet(&pkt) else {
+            panic!("expected device info");
+        };
+        assert_eq!(info.name, "Soheab's AirPods Pro");
+        assert_eq!(info.model_number, "A3048");
+        assert_eq!(info.serial_number, "SERIAL123");
+        assert_eq!(info.firmware_version, "7A305");
+        assert_eq!(info.left_serial, "LEFT456");
+        assert_eq!(info.right_serial, "RIGHT789");
     }
 }

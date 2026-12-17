@@ -1,5 +1,4 @@
 target/
-Cargo.lock
 *.pdb
 *.exe
 *.log
@@ -9,3 +8,4 @@ Thumbs.db
 .idea/
 scripts/
 src/bin/
+/dist

@@ -11,8 +11,10 @@ mod ble_scanner;
 mod config;
 mod d2d_canvas;
 mod icon_gen;
+mod pod_tracker;
 mod protocol;
 mod ui;
+mod updater;
 mod win_integration;
 
 use aap_bridge::{AapSerialBridge, BridgeStatus};
@@ -28,10 +30,9 @@ use ui::{LiquidUiState, UiAction, MAIN_H, MAIN_W, POPUP_H, POPUP_W};
 use win_integration::{
     apply_fluent_mica_window_style, connect_and_switch_to_airpods, get_airpods_volume_and_mute,
     get_master_volume, is_media_playing, list_audio_render_endpoints, pause_media_if_playing,
-    query_paired_airpods, resume_media_if_paused, send_low_battery_toast, set_airpods_mute,
-    set_airpods_volume, set_default_audio_endpoint, set_master_volume,
-    switch_to_non_airpods_output, toggle_media_play_pause, trim_process_working_set,
-    AudioEndpointInfo,
+    query_paired_airpods, resume_media_if_paused, send_toast, set_airpods_mute, set_airpods_volume,
+    set_default_audio_endpoint, set_master_volume, switch_to_non_airpods_output,
+    toggle_media_play_pause, trim_process_working_set, AudioEndpointInfo,
 };
 
 use windows::core::{w, PCWSTR};
@@ -49,30 +50,44 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMenu,
-    KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage,
-    CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG,
-    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL,
+    IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 10;
 const WM_BLE_WAKE: u32 = WM_APP + 11;
 const WM_BRIDGE_WAKE: u32 = WM_APP + 12;
 const WM_SHOW_EXISTING: u32 = WM_APP + 13;
+const WM_UPDATE_WAKE: u32 = WM_APP + 14;
+const WM_CONNECTION_CHANGED: u32 = WM_APP + 15;
+const WM_BLE_STOPPED: u32 = WM_APP + 16;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 const TIMER_ANIM: usize = 1;
 const TIMER_VOL_SYNC: usize = 2;
+const TIMER_EAR_PAUSE: usize = 3;
+const TIMER_BLE_RETRY: usize = 4;
+/// How often to try restarting BLE scanning while it is down.
+const BLE_RETRY_MS: u32 = 15_000;
+/// Repaints Settings once a manual update check has shown "Checking" long enough to be seen.
+const TIMER_UPDATE_SHOWN: usize = 5;
+const UPDATE_MIN_CHECKING_MS: u32 = 800;
+/// PodsControl lives in the tray for days, so it re-checks for updates now and then.
+const TIMER_UPDATE_PERIODIC: usize = 6;
+const UPDATE_PERIODIC_MS: u32 = 12 * 60 * 60 * 1000;
 const FRAME_INTERVAL_MS: u32 = 16; // Silky 60fps DWM-synced physics, auto-killed to 0% CPU when settled!
 
 const HK_TOGGLE_UI: i32 = 101;
@@ -85,25 +100,39 @@ const MENU_POPUP: usize = 2003;
 const MENU_QUIT: usize = 2004;
 const MENU_PLAY_PAUSE: usize = 2005;
 const MENU_MUTE: usize = 2006;
+const MENU_UPDATE: usize = 2007;
 
 // Taskbar System Menu IDs (must be < 0xF000 and aligned to 0x10 for WM_SYSCOMMAND)
 const SYSMENU_PLAY_PAUSE: usize = 0x2010;
 const SYSMENU_MUTE: usize = 0x2020;
 const SYSMENU_CONNECT: usize = 0x2030;
 
+/// Message id Explorer broadcasts when the taskbar is (re)created, e.g. after Explorer restarts.
+static TASKBAR_CREATED_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 thread_local! {
     static APP: RefCell<Option<AppController>> = const { RefCell::new(None) };
 }
 
 fn main() {
-    // Single-instance check: if PodsControl is already running, clicking the Taskbar/Start icon
-    // simply pops open the existing Liquid Glass flyout instead of spawning a duplicate!
+    // Single instance: a second launch shows the running instance's window and exits.
+    // The named mutex closes the race where two launches both start before either window
+    // exists (e.g. the login entry and a manual start at the same time).
     unsafe {
-        if let Ok(existing) = FindWindowW(w!("PodsControlLiquidMain"), PCWSTR::null()) {
-            if !existing.is_invalid() {
-                let _ = PostMessageW(existing, WM_SHOW_EXISTING, WPARAM(0), LPARAM(0));
-                return;
+        use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows::Win32::System::Threading::CreateMutexW;
+
+        let mutex = CreateMutexW(None, false, w!("Local\\PodsControl.SingleInstance"));
+        let already_running = mutex.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS;
+        // Keep the mutex handle open for the life of the process.
+        std::mem::forget(mutex);
+        if already_running {
+            if let Ok(existing) = FindWindowW(w!("PodsControlLiquidMain"), PCWSTR::null()) {
+                if !existing.is_invalid() {
+                    let _ = PostMessageW(existing, WM_SHOW_EXISTING, WPARAM(0), LPARAM(0));
+                }
             }
+            return;
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -122,9 +151,21 @@ fn main() {
         pair
     };
 
+    unsafe {
+        TASKBAR_CREATED_MSG.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     let mut controller = AppController::new(d2d, main_hwnd, popup_hwnd);
     controller.init_tray_and_hotkeys();
     controller.refresh_audio_and_paired_status(false);
+    win_integration::register_notification_identity();
+    controller.check_for_updates(false);
+    unsafe {
+        SetTimer(main_hwnd, TIMER_UPDATE_PERIODIC, UPDATE_PERIODIC_MS, None);
+    }
 
     if !start_minimized {
         controller.show_main_flyout();
@@ -205,9 +246,24 @@ unsafe fn create_app_windows() -> windows::core::Result<(HWND, HWND)> {
     let sys_menu = GetSystemMenu(main_hwnd, false);
     if !sys_menu.is_invalid() {
         let _ = AppendMenuW(sys_menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(sys_menu, MF_STRING, SYSMENU_PLAY_PAUSE, w!("Play / Pause Media"));
-        let _ = AppendMenuW(sys_menu, MF_STRING, SYSMENU_MUTE, w!("Mute / Unmute AirPods"));
-        let _ = AppendMenuW(sys_menu, MF_STRING, SYSMENU_CONNECT, w!("Switch Audio Output"));
+        let _ = AppendMenuW(
+            sys_menu,
+            MF_STRING,
+            SYSMENU_PLAY_PAUSE,
+            w!("Play / Pause Media"),
+        );
+        let _ = AppendMenuW(
+            sys_menu,
+            MF_STRING,
+            SYSMENU_MUTE,
+            w!("Mute / Unmute AirPods"),
+        );
+        let _ = AppendMenuW(
+            sys_menu,
+            MF_STRING,
+            SYSMENU_CONNECT,
+            w!("Switch Audio Output"),
+        );
     }
 
     let popup_hwnd = CreateWindowExW(
@@ -238,6 +294,8 @@ struct AppController {
     main_hwnd: HWND,
     popup_hwnd: HWND,
     main_rt: Option<ID2D1HwndRenderTarget>,
+    /// Current height of the main window in DIPs; it follows the shown tab.
+    main_h: f32,
     popup_rt: Option<ID2D1HwndRenderTarget>,
 
     main_visible: bool,
@@ -251,11 +309,17 @@ struct AppController {
     popup_mouse: Option<(f32, f32)>,
 
     // Safe Passive BLE + Optional Serial AAP Bridge
-    _ble_scanner: Option<SafeBleScanner>,
+    ble_scanner: Option<SafeBleScanner>,
     ble_rx: Receiver<BleAdvertisementUpdate>,
+    /// Kept to restart scanning after Bluetooth was off or the watcher stopped.
+    ble_tx: Sender<BleAdvertisementUpdate>,
     aap_bridge: Option<AapSerialBridge>,
     bridge_tx: Sender<BridgeStatus>,
     bridge_rx: Receiver<BridgeStatus>,
+    update_tx: Sender<(updater::UpdateStatus, bool)>,
+    update_rx: Receiver<(updater::UpdateStatus, bool)>,
+    /// Tag of a newer release found by the last update check.
+    available_update: Option<String>,
     serial_ports: Vec<String>,
     audio_endpoints: Vec<AudioEndpointInfo>,
     last_audio_query: Instant,
@@ -269,9 +333,10 @@ struct AppController {
     prev_in_ear_count: Option<u8>,
     pending_in_ear: Option<(u8, u8)>, // (candidate_count, consecutive_hits)
     pending_pause_since: Option<Instant>,
-    /// Locks onto the closest AirPods model (e.g., Pro 2 USB-C vs Pro 2 Lightning) so other
-    /// AirPods models in the house never interfere — while still accepting both L/R buds & case!
-    locked_model: Option<(protocol::AirPodsModel, i16, Instant)>,
+    /// Filters out advertisements from other people's AirPods.
+    pod_tracker: pod_tracker::PodTracker,
+    /// Live connect/disconnect notifications for the paired AirPods.
+    connection_watch: Option<win_integration::ConnectionWatch>,
     paused_by_ear_detection: std::sync::Arc<std::sync::atomic::AtomicBool>,
     low_battery_notified: bool,
     saved_pre_duck_volume: Option<f32>,
@@ -288,10 +353,22 @@ impl AppController {
         let ui = LiquidUiState::new(&config);
 
         let (ble_tx, ble_rx) = mpsc::channel();
-        let ble_scanner =
-            SafeBleScanner::start(ble_tx, main_hwnd.0 as isize, WM_BLE_WAKE).ok();
+        let ble_scanner = SafeBleScanner::start(
+            ble_tx.clone(),
+            main_hwnd.0 as isize,
+            WM_BLE_WAKE,
+            WM_BLE_STOPPED,
+        )
+        .ok();
+        if ble_scanner.is_none() {
+            // Bluetooth may be off at startup: keep trying in the background.
+            unsafe {
+                SetTimer(main_hwnd, TIMER_BLE_RETRY, BLE_RETRY_MS, None);
+            }
+        }
 
         let (bridge_tx, bridge_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         let serial_ports = AapSerialBridge::available_ports();
         // Auto-detect in priority order: Protected Local HCI Proxy Pipe -> MagicAAP -> Configured COM Port
         let aap_bridge = AapSerialBridge::connect_named_pipe(
@@ -324,6 +401,7 @@ impl AppController {
             main_hwnd,
             popup_hwnd,
             main_rt: None,
+            main_h: MAIN_H,
             popup_rt: None,
             main_visible: false,
             timer_armed: false,
@@ -333,11 +411,15 @@ impl AppController {
             state: AirPodsState::default(),
             ui,
             popup_mouse: None,
-            _ble_scanner: ble_scanner,
+            ble_scanner,
+            ble_tx,
             ble_rx,
             aap_bridge,
             bridge_tx,
             bridge_rx,
+            update_tx,
+            update_rx,
+            available_update: None,
             serial_ports,
             audio_endpoints: Vec::new(),
             last_audio_query: Instant::now() - Duration::from_secs(30),
@@ -349,7 +431,8 @@ impl AppController {
             prev_in_ear_count: None,
             pending_in_ear: None,
             pending_pause_since: None,
-            locked_model: None,
+            pod_tracker: pod_tracker::PodTracker::default(),
+            connection_watch: None,
             paused_by_ear_detection: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             low_battery_notified: false,
             saved_pre_duck_volume: None,
@@ -398,9 +481,29 @@ impl AppController {
                 let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
                 let _ = RegisterHotKey(self.main_hwnd, HK_TOGGLE_UI, mods, 0x41); // 'A'
                 let _ = RegisterHotKey(self.main_hwnd, HK_CONNECT_AUDIO, mods, 0x43); // 'C'
-                let _ = RegisterHotKey(self.main_hwnd, HK_CYCLE_ANC, mods, 0x4E); // 'N'
+                let _ = RegisterHotKey(self.main_hwnd, HK_CYCLE_ANC, mods, 0x4E);
+                // 'N'
             }
         }
+    }
+
+    /// Adds the tray icon again after Explorer restarts; Explorer forgets every icon then.
+    fn readd_tray_icon(&mut self) {
+        unsafe {
+            let nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.main_hwnd,
+                uID: 1,
+                uFlags: NIF_MESSAGE | NIF_ICON,
+                uCallbackMessage: WM_TRAYICON,
+                hIcon: self.current_hicon.unwrap_or_default(),
+                ..Default::default()
+            };
+            let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        }
+        // Force the next update to rewrite the icon and tooltip.
+        self.last_tray_sig = (Some(255), false, false);
+        self.update_tray_icon_if_changed();
     }
 
     fn update_tray_icon_if_changed(&mut self) {
@@ -416,7 +519,8 @@ impl AppController {
         let new_big = create_taskbar_hicon(lowest, self.state.connected_audio, charging);
         unsafe {
             if let Some(big) = new_big {
-                let _ = PostMessageW(
+                // Synchronous, so the window has switched icons before the old one is destroyed.
+                let _ = SendMessageW(
                     self.main_hwnd,
                     WM_SETICON,
                     WPARAM(ICON_BIG as usize),
@@ -424,14 +528,18 @@ impl AppController {
                 );
             }
             if let Some(small) = new_icon {
-                let _ = PostMessageW(
+                // Synchronous, so the window has switched icons before the old one is destroyed.
+                let _ = SendMessageW(
                     self.main_hwnd,
                     WM_SETICON,
                     WPARAM(ICON_SMALL as usize),
                     LPARAM(small.0 as isize),
                 );
             }
-            if let Some(old_big) = self.current_taskbar_hicon.replace(new_big.unwrap_or_default()) {
+            if let Some(old_big) = self
+                .current_taskbar_hicon
+                .replace(new_big.unwrap_or_default())
+            {
                 if !old_big.is_invalid() {
                     let _ = DestroyIcon(old_big);
                 }
@@ -483,7 +591,8 @@ impl AppController {
     fn show_main_flyout(&mut self) {
         self.refresh_audio_and_paired_status(true);
         if !self.main_visible {
-            self.position_window_near_tray(self.main_hwnd, MAIN_W, MAIN_H, 14);
+            self.fit_main_window();
+            self.position_window_near_tray(self.main_hwnd, MAIN_W, self.main_h, 14);
         }
         self.main_visible = true;
         self.ui.on_window_shown(&self.state, &self.config);
@@ -639,7 +748,34 @@ impl AppController {
     // Direct2D Paint Routines
     // ========================================================================
 
+    /// Resizes the main window to fit the shown tab, keeping its bottom edge in place.
+    fn fit_main_window(&mut self) {
+        let h = self.ui.window_height(&self.state);
+        if (h - self.main_h).abs() < 0.5 {
+            return;
+        }
+        self.main_h = h;
+        unsafe {
+            let scale = GetDpiForWindow(self.main_hwnd).max(96) as f32 / 96.0;
+            let px_h = (h * scale).round() as i32;
+            let mut r = RECT::default();
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.main_hwnd, &mut r);
+            let _ = SetWindowPos(
+                self.main_hwnd,
+                None,
+                r.left,
+                r.bottom - px_h,
+                r.right - r.left,
+                px_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        // Recreated at the new size on the next paint.
+        self.main_rt = None;
+    }
+
     fn paint_main(&mut self) {
+        self.fit_main_window();
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(self.main_hwnd, &mut ps);
@@ -715,29 +851,30 @@ impl AppController {
     fn on_ble_wake(&mut self) {
         let mut visual_changed = false;
         while let Ok(update) = self.ble_rx.try_recv() {
-            if update.rssi < self.config.min_rssi_dbm.max(-68) {
+            if update.rssi < self.config.min_rssi_dbm {
                 continue;
             }
 
             let rep = update.report;
 
-            // Lock onto the closest AirPods model (e.g. AirPods Pro 2 USB-C vs Lightning).
-            // Both of your earbuds & case share the exact same model, while another person's
-            // different AirPods model in the house is completely ignored!
-            let now = Instant::now();
-            match self.locked_model {
-                Some((m, best_rssi, _)) if m == rep.model => {
-                    self.locked_model = Some((m, best_rssi.max(update.rssi), now));
+            // Advertisements can't be tied to the paired device directly (their address is
+            // random), so only adopt a new pair while the paired AirPods are connected to this
+            // PC. While they aren't, only the already-known pair is accepted (so opening your
+            // case still shows its battery and popup), and ear detection is skipped.
+            let connected = self.state.connected_audio;
+
+            // Ignore other people's AirPods, even when they are the same model.
+            match self
+                .pod_tracker
+                .check(update.address, &rep, Instant::now(), connected)
+            {
+                pod_tracker::Verdict::Rejected => continue,
+                pod_tracker::Verdict::AdoptedNew => {
+                    // A different pair: don't compare its ear state with the previous one.
+                    self.prev_in_ear_count = None;
+                    self.pending_pause_since = None;
                 }
-                Some((_, best_rssi, last_seen))
-                    if now.duration_since(last_seen) < Duration::from_secs(10)
-                        && update.rssi <= best_rssi + 6 =>
-                {
-                    continue;
-                }
-                _ => {
-                    self.locked_model = Some((rep.model, update.rssi, now));
-                }
+                pod_tracker::Verdict::Accepted => {}
             }
 
             let prev_snapshot = (
@@ -770,7 +907,9 @@ impl AppController {
                 self.state.left_charging = rep.left_charging;
                 self.state.right_charging = rep.right_charging;
                 self.state.case_charging = rep.case_charging;
-                self.process_ear_detection(rep.left_in_ear, rep.right_in_ear);
+                if connected {
+                    self.process_ear_detection(rep.left_in_ear, rep.right_in_ear);
+                }
             }
 
             // Check gap BEFORE updating `last_case_open_seen` so closing the case (when BLE stops
@@ -835,6 +974,7 @@ impl AppController {
             let just_closed = self.was_case_open && !case_now_open;
             self.was_case_open = case_now_open;
             self.state.lid_open_counter = rep.lid_open_counter;
+            self.state.primary_is_left = rep.primary_is_left;
 
             if gap_elapsed && case_now_open {
                 self.popup_suppressed_until_close = false;
@@ -858,13 +998,14 @@ impl AppController {
         // Ignores duplicate 200ms BLE beacons -> 0.00% CPU & zero battery drain!
         if visual_changed {
             self.check_low_battery_toast();
-            if let Some((vol, muted)) = get_airpods_volume_and_mute(&self.config.preferred_device_name)
-        {
-            self.state.airpods_volume = vol;
-            self.state.airpods_muted = muted;
-        }
+            if let Some((vol, muted)) =
+                get_airpods_volume_and_mute(&self.config.preferred_device_name)
+            {
+                self.state.airpods_volume = vol;
+                self.state.airpods_muted = muted;
+            }
 
-        self.update_tray_icon_if_changed();
+            self.update_tray_icon_if_changed();
             if self.popup_opened_at.is_some() {
                 unsafe {
                     let _ = InvalidateRect(self.popup_hwnd, None, false);
@@ -882,10 +1023,21 @@ impl AppController {
             match msg {
                 BridgeStatus::Connected => {
                     self.state.aap_bridge_connected = true;
+                    // Re-apply the settings chosen in PodsControl; another (Apple) device may
+                    // have changed them since. Sent after the handshake by the bridge worker.
+                    if let Some(ref bridge) = self.aap_bridge {
+                        for (id, data) in &self.config.aap_overrides {
+                            bridge.set_control(*id, *data);
+                        }
+                    }
                 }
                 BridgeStatus::Disconnected => {
                     self.state.aap_bridge_connected = false;
                     self.aap_bridge = None;
+                    self.state.aap_settings.clear();
+                    self.state.device_info = None;
+                    // No "stopped speaking" event will arrive any more: undo any ducking now.
+                    self.process_conversation_ducking(false);
                 }
                 BridgeStatus::Event(ev) => {
                     self.state.last_updated = Some(Instant::now());
@@ -899,26 +1051,32 @@ impl AppController {
                                 self.state.right_battery = Some(lvl);
                                 self.state.right_charging = chg;
                             }
+                            // Like the BLE path, keep the last case reading when the case
+                            // stops reporting (it only does so while the buds are docked).
                             if let Some((lvl, chg)) = case {
                                 self.state.case_battery = Some(lvl);
                                 self.state.case_charging = chg;
-                            } else {
-                                self.state.case_battery = None;
                             }
                             self.check_low_battery_toast();
-                            if let Some((vol, muted)) = get_airpods_volume_and_mute(&self.config.preferred_device_name)
-        {
-            self.state.airpods_volume = vol;
-            self.state.airpods_muted = muted;
-        }
+                            if let Some((vol, muted)) =
+                                get_airpods_volume_and_mute(&self.config.preferred_device_name)
+                            {
+                                self.state.airpods_volume = vol;
+                                self.state.airpods_muted = muted;
+                            }
 
-        self.update_tray_icon_if_changed();
+                            self.update_tray_icon_if_changed();
                         }
                         AapEvent::EarDetection {
                             primary_in_ear,
                             secondary_in_ear,
                         } => {
-                            self.process_ear_detection(primary_in_ear, secondary_in_ear);
+                            let (left, right) = if self.state.primary_is_left {
+                                (primary_in_ear, secondary_in_ear)
+                            } else {
+                                (secondary_in_ear, primary_in_ear)
+                            };
+                            self.process_ear_detection(left, right);
                         }
                         AapEvent::ListeningModeChanged(mode) => {
                             self.state.listening_mode = mode;
@@ -928,6 +1086,12 @@ impl AppController {
                         }
                         AapEvent::ConversationSpeaking(speaking) => {
                             self.process_conversation_ducking(speaking);
+                        }
+                        AapEvent::ControlChanged { id, data } => {
+                            self.state.aap_settings.apply(id, data);
+                        }
+                        AapEvent::DeviceInfo(info) => {
+                            self.state.device_info = Some(info);
                         }
                     }
                 }
@@ -958,11 +1122,17 @@ impl AppController {
         let stable_count = if is_decreasing {
             let delay = Duration::from_millis(self.config.remove_to_pause_delay_ms as u64);
             let since = *self.pending_pause_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= delay {
+            let elapsed = since.elapsed();
+            if elapsed >= delay {
                 self.pending_pause_since = None;
                 self.pending_in_ear = Some((in_ear_count, 2));
                 Some(in_ear_count)
             } else {
+                // Re-check when the delay ends, even if no further packet arrives.
+                let remaining = (delay - elapsed).as_millis().max(1) as u32;
+                unsafe {
+                    SetTimer(self.main_hwnd, TIMER_EAR_PAUSE, remaining + 10, None);
+                }
                 None
             }
         } else {
@@ -1082,6 +1252,13 @@ impl AppController {
             self.state.device_name = clean_name;
             self.state.connected_audio = paired.is_connected;
         }
+        if self.connection_watch.is_none() {
+            self.connection_watch = win_integration::watch_airpods_connection(
+                &self.config.preferred_device_name,
+                self.main_hwnd.0 as isize,
+                WM_CONNECTION_CHANGED,
+            );
+        }
 
         self.audio_endpoints = list_audio_render_endpoints();
         let filter = self.config.preferred_device_name.trim().to_lowercase();
@@ -1124,10 +1301,7 @@ impl AppController {
                 self.audio_endpoints = list_audio_render_endpoints();
                 self.state.is_default_output = true;
             }
-            if self.config.show_case_popup
-                && !self.main_visible
-                && self.popup_opened_at.is_none()
-            {
+            if self.config.show_case_popup && !self.main_visible && self.popup_opened_at.is_none() {
                 self.trigger_case_popup(true);
             }
         }
@@ -1141,6 +1315,129 @@ impl AppController {
         self.update_tray_icon_if_changed();
     }
 
+    /// Starts BLE scanning again if it isn't running; schedules another try if that fails.
+    fn ensure_ble_scanner(&mut self) {
+        if self.ble_scanner.as_ref().is_some_and(|s| s.is_running()) {
+            unsafe {
+                let _ = KillTimer(self.main_hwnd, TIMER_BLE_RETRY);
+            }
+            return;
+        }
+        self.ble_scanner = None;
+        self.ble_scanner = SafeBleScanner::start(
+            self.ble_tx.clone(),
+            self.main_hwnd.0 as isize,
+            WM_BLE_WAKE,
+            WM_BLE_STOPPED,
+        )
+        .ok();
+        unsafe {
+            if self.ble_scanner.is_some() {
+                let _ = KillTimer(self.main_hwnd, TIMER_BLE_RETRY);
+            } else {
+                SetTimer(self.main_hwnd, TIMER_BLE_RETRY, BLE_RETRY_MS, None);
+            }
+        }
+    }
+
+    fn redraw_main(&self) {
+        if self.main_visible {
+            unsafe {
+                let _ = InvalidateRect(self.main_hwnd, None, false);
+            }
+        }
+    }
+
+    fn check_for_updates(&mut self, user_initiated: bool) {
+        // Background checks stay quiet; only one the user asked for shows "Checking".
+        if user_initiated || self.ui.update_user_checked {
+            self.ui.update_status = ui::UpdateUiStatus::Checking;
+        }
+        self.redraw_main();
+        updater::check_in_background(
+            self.update_tx.clone(),
+            self.main_hwnd.0 as isize,
+            WM_UPDATE_WAKE,
+            user_initiated,
+        );
+    }
+
+    fn on_update_wake(&mut self) {
+        while let Ok((status, user_initiated)) = self.update_rx.try_recv() {
+            match status {
+                updater::UpdateStatus::Available(tag) => {
+                    let first_notice = self.available_update.as_deref() != Some(tag.as_str());
+                    if first_notice || user_initiated {
+                        send_toast(
+                            &format!("PodsControl {tag} is available"),
+                            "Install it from Settings, or right-click the tray icon.",
+                        );
+                    }
+                    self.ui.update_status = ui::UpdateUiStatus::Available(tag.clone());
+                    self.available_update = Some(tag);
+                }
+                updater::UpdateStatus::UpToDate => {
+                    self.available_update = None;
+                    self.ui.update_status = ui::UpdateUiStatus::UpToDate;
+                    if user_initiated {
+                        send_toast(
+                            "PodsControl is up to date",
+                            &format!(
+                                "You have the latest version ({}).",
+                                updater::CURRENT_VERSION
+                            ),
+                        );
+                    }
+                }
+                updater::UpdateStatus::Failed => {
+                    // A failed background check keeps whatever the card showed before.
+                    if user_initiated
+                        || self.ui.update_user_checked
+                        || self.ui.update_status == ui::UpdateUiStatus::Checking
+                    {
+                        self.ui.update_status = ui::UpdateUiStatus::Failed;
+                    }
+                    if user_initiated {
+                        send_toast(
+                            "Couldn't check for updates",
+                            "Check your internet connection and try again.",
+                        );
+                    }
+                }
+            }
+        }
+        self.redraw_main();
+    }
+
+    /// Runs `update.ps1` from the install folder in a visible PowerShell window, or opens the
+    /// releases page when the script isn't there (for example a bare exe without the ZIP).
+    fn install_update(&self) {
+        let script = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("update.ps1")))
+            .filter(|p| p.exists());
+        let launched = script.is_some_and(|script| {
+            std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(script)
+                .spawn()
+                .is_ok()
+        });
+        if !launched {
+            let url = windows::core::HSTRING::from(updater::RELEASES_URL);
+            unsafe {
+                ShellExecuteW(
+                    self.main_hwnd,
+                    w!("open"),
+                    &url,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                );
+            }
+        }
+    }
+
     fn check_low_battery_toast(&mut self) {
         if !self.config.low_battery_notifications {
             return;
@@ -1152,10 +1449,7 @@ impl AppController {
                     self.low_battery_notified = true;
                     let title = format!("{} Battery Low ({}%)", self.state.device_name, lowest);
                     std::thread::spawn(move || {
-                        send_low_battery_toast(
-                            &title,
-                            "Place your AirPods in the charging case soon.",
-                        );
+                        send_toast(&title, "Place your AirPods in the charging case soon.");
                     });
                 }
             } else if lowest > self.config.low_battery_threshold + 5 {
@@ -1229,6 +1523,17 @@ impl AppController {
                     self.ui.wake_animations(700);
                     self.ensure_anim_timer();
                 }
+                UiAction::SetAapControl(id, data) => {
+                    if let Some(ref bridge) = self.aap_bridge {
+                        bridge.set_control(id, data);
+                        // Show the change straight away; the AirPods echo the new value back.
+                        self.state.aap_settings.apply(id, data);
+                        self.config.aap_overrides.insert(id, data);
+                        self.config.save();
+                    }
+                    self.ui.wake_animations(400);
+                    self.ensure_anim_timer();
+                }
                 UiAction::SetConversationAwareness(enabled) => {
                     self.state.conversation_awareness = enabled;
                     if let Some(ref bridge) = self.aap_bridge {
@@ -1284,21 +1589,43 @@ impl AppController {
                                 None
                             }
                         });
-
-                        // If no ANC proxy is running yet, launch our protected pods-hci-proxy.exe (elevated via UAC)
-                        if self.aap_bridge.is_none() {
-                            launch_protected_hci_proxy();
-                        }
                     }
-                }
-                UiAction::RunSafeAncSetup => {
-                    launch_helper_script("hci-proxy-setup.ps1");
-                }
-                UiAction::RunRestoreBluetooth => {
-                    launch_helper_script("restore-bluetooth.ps1");
                 }
                 UiAction::RefreshAudioEndpoints => {
                     self.refresh_audio_and_paired_status(true);
+                }
+                // The Updates card shows the result, so no toast for "up to date". GitHub
+                // usually answers within a moment, so "Checking" is held briefly: otherwise
+                // "Up to date" -> "Up to date" looks like the click did nothing.
+                UiAction::CheckForUpdates => {
+                    self.ui.update_checking_until =
+                        Some(Instant::now() + Duration::from_millis(UPDATE_MIN_CHECKING_MS as u64));
+                    self.ui.update_user_checked = true;
+                    unsafe {
+                        SetTimer(
+                            self.main_hwnd,
+                            TIMER_UPDATE_SHOWN,
+                            UPDATE_MIN_CHECKING_MS,
+                            None,
+                        );
+                    }
+                    self.check_for_updates(false);
+                }
+                UiAction::InstallUpdate => self.install_update(),
+                UiAction::OpenBuildCommit => {
+                    if let Some(url) = updater::build_commit_url() {
+                        let url = windows::core::HSTRING::from(url);
+                        unsafe {
+                            ShellExecuteW(
+                                self.main_hwnd,
+                                w!("open"),
+                                &url,
+                                PCWSTR::null(),
+                                PCWSTR::null(),
+                                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                            );
+                        }
+                    }
                 }
                 UiAction::SaveConfig => {
                     self.config.save();
@@ -1363,6 +1690,11 @@ impl AppController {
                 w!("Preview Continuity Case Sheet"),
             );
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+            let update_label = match &self.available_update {
+                Some(tag) => windows::core::HSTRING::from(format!("Install Update ({tag})")),
+                None => windows::core::HSTRING::from("Check for Updates"),
+            };
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_UPDATE, &update_label);
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_QUIT, w!("Quit PodsControl"));
 
             let mut pt = POINT::default();
@@ -1386,6 +1718,13 @@ impl AppController {
                 MENU_MUTE => self.execute_actions(vec![UiAction::ToggleAirPodsMute]),
                 MENU_CONNECT => self.execute_actions(vec![UiAction::ToggleConnectAudio]),
                 MENU_POPUP => self.trigger_case_popup(true),
+                MENU_UPDATE => {
+                    if self.available_update.is_some() {
+                        self.install_update();
+                    } else {
+                        self.check_for_updates(true);
+                    }
+                }
                 MENU_QUIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -1442,11 +1781,31 @@ unsafe extern "system" fn main_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let taskbar_created = TASKBAR_CREATED_MSG.load(std::sync::atomic::Ordering::Relaxed);
+    if taskbar_created != 0 && msg == taskbar_created {
+        APP.with(|cell| {
+            if let Some(ref mut app) = cell
+                .try_borrow_mut()
+                .ok()
+                .as_deref_mut()
+                .and_then(|o| o.as_mut())
+            {
+                app.readd_tray_icon();
+            }
+        });
+        return LRESULT(0);
+    }
+
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.paint_main();
                 }
             });
@@ -1454,18 +1813,95 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_TIMER if wparam.0 == TIMER_ANIM => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.on_anim_tick();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_UPDATE_PERIODIC => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    // Not while a manual check is showing its result.
+                    if !app.ui.update_user_checked {
+                        app.check_for_updates(false);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_UPDATE_SHOWN => {
+            let _ = KillTimer(hwnd, TIMER_UPDATE_SHOWN);
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.redraw_main();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_BLE_RETRY => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.ensure_ble_scanner();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_BLE_STOPPED => {
+            // The watcher stopped on its own (Bluetooth off, sleep, adapter reset). Retry
+            // shortly instead of restarting immediately, which would just fail again.
+            let _ = SetTimer(hwnd, TIMER_BLE_RETRY, BLE_RETRY_MS, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_EAR_PAUSE => {
+            let _ = KillTimer(hwnd, TIMER_EAR_PAUSE);
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.pending_pause_since.is_some() {
+                        let (l, r) = (app.state.left_in_ear, app.state.right_in_ear);
+                        app.process_ear_detection(l, r);
+                    }
                 }
             });
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_VOL_SYNC => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if !app.main_visible {
                         let _ = KillTimer(app.main_hwnd, TIMER_VOL_SYNC);
-                    } else if app.ui.active_tab == ui::ActiveTab::AudioOutput && !app.ui.mouse_down {
+                    } else if app.ui.active_tab == ui::ActiveTab::AudioOutput && !app.ui.mouse_down
+                    {
                         let mut changed = false;
                         if let Some((vol, muted)) =
                             get_airpods_volume_and_mute(&app.config.preferred_device_name)
@@ -1494,7 +1930,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_MOUSEMOVE => {
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if !app.tracking_mouse_main {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1515,9 +1956,30 @@ unsafe extern "system" fn main_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            let delta = (wparam.0 >> 16) as u16 as i16;
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.ui.on_mouse_wheel(delta) {
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_MOUSELEAVE_MSG => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.tracking_mouse_main = false;
                     app.ui.on_mouse_leave();
                     app.ensure_anim_timer();
@@ -1529,7 +1991,12 @@ unsafe extern "system" fn main_wnd_proc(
             let _ = SetCapture(hwnd);
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     let mut actions = Vec::new();
                     let endpoints = app.audio_endpoints.clone();
                     let ports = app.serial_ports.clone();
@@ -1554,7 +2021,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.ui.on_mouse_up();
                 }
             });
@@ -1563,7 +2035,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TRAYICON => {
             let event_code = (lparam.0 & 0xFFFF) as u32;
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if event_code == WM_LBUTTONUP {
                         if app.main_visible {
                             app.hide_main_flyout();
@@ -1580,7 +2057,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_HOTKEY => {
             let hk_id = wparam.0 as i32;
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     match hk_id {
                         HK_TOGGLE_UI => {
                             if app.main_visible {
@@ -1593,9 +2075,10 @@ unsafe extern "system" fn main_wnd_proc(
                             app.execute_actions(vec![UiAction::ToggleConnectAudio]);
                         }
                         HK_CYCLE_ANC if app.state.aap_bridge_connected => {
-                            let next = app.state.listening_mode.next_cycle(
-                                app.state.model.supports_adaptive_and_conversation(),
-                            );
+                            let next = app
+                                .state
+                                .listening_mode
+                                .next_cycle(app.state.model.supports_adaptive_and_conversation());
                             app.execute_actions(vec![UiAction::SetListeningMode(next)]);
                         }
                         _ => {}
@@ -1606,7 +2089,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_BLE_WAKE => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.on_ble_wake();
                 }
             });
@@ -1614,15 +2102,65 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_BRIDGE_WAKE => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.on_bridge_wake();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CONNECTION_CHANGED => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.refresh_audio_and_paired_status(false);
+                    if wparam.0 != 0 {
+                        // Newly connected: start ear detection from a fresh baseline, so stale
+                        // state from before the disconnect can't look like a bud being removed.
+                        // (On disconnect the state is kept, so a pending pause still completes.)
+                        app.prev_in_ear_count = None;
+                        app.pending_pause_since = None;
+                        // Bluetooth is clearly up again; don't wait for the retry timer.
+                        app.ensure_ble_scanner();
+                    }
+                    app.update_tray_icon_if_changed();
+                    if app.main_visible {
+                        app.ui.wake_animations(400);
+                        app.ensure_anim_timer();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_UPDATE_WAKE => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.on_update_wake();
                 }
             });
             LRESULT(0)
         }
         WM_SHOW_EXISTING => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.show_main_flyout();
                 }
             });
@@ -1630,7 +2168,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_DPICHANGED => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.main_rt = None;
                     let _ = InvalidateRect(hwnd, None, false);
                 }
@@ -1642,7 +2185,12 @@ unsafe extern "system" fn main_wnd_proc(
             match cmd {
                 SYSMENU_PLAY_PAUSE => {
                     APP.with(|cell| {
-                        if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                        if let Some(ref mut app) = cell
+                            .try_borrow_mut()
+                            .ok()
+                            .as_deref_mut()
+                            .and_then(|o| o.as_mut())
+                        {
                             app.execute_actions(vec![UiAction::ToggleMediaPlayPause]);
                         }
                     });
@@ -1650,7 +2198,12 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 SYSMENU_MUTE => {
                     APP.with(|cell| {
-                        if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                        if let Some(ref mut app) = cell
+                            .try_borrow_mut()
+                            .ok()
+                            .as_deref_mut()
+                            .and_then(|o| o.as_mut())
+                        {
                             app.execute_actions(vec![UiAction::ToggleAirPodsMute]);
                         }
                     });
@@ -1658,7 +2211,12 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 SYSMENU_CONNECT => {
                     APP.with(|cell| {
-                        if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                        if let Some(ref mut app) = cell
+                            .try_borrow_mut()
+                            .ok()
+                            .as_deref_mut()
+                            .and_then(|o| o.as_mut())
+                        {
                             app.execute_actions(vec![UiAction::ToggleConnectAudio]);
                         }
                     });
@@ -1669,7 +2227,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_CLOSE => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.hide_main_flyout();
                 }
             });
@@ -1693,7 +2256,12 @@ unsafe extern "system" fn popup_wnd_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.paint_popup();
                 }
             });
@@ -1702,7 +2270,12 @@ unsafe extern "system" fn popup_wnd_proc(
         WM_MOUSEMOVE => {
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     if !app.tracking_mouse_popup {
                         let mut tme = TRACKMOUSEEVENT {
                             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1720,7 +2293,12 @@ unsafe extern "system" fn popup_wnd_proc(
         }
         WM_MOUSELEAVE_MSG => {
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     app.tracking_mouse_popup = false;
                     app.popup_mouse = None;
                 }
@@ -1731,7 +2309,12 @@ unsafe extern "system" fn popup_wnd_proc(
             let (mx, my) = lparam_to_dip(hwnd, lparam);
             let mut start_drag = false;
             APP.with(|cell| {
-                if let Some(ref mut app) = cell.try_borrow_mut().ok().as_deref_mut().and_then(|o| o.as_mut()) {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
                     let close_btn = RectF::new(POPUP_W - 42.0, 10.0, 32.0, 32.0);
                     if close_btn.contains(mx, my) {
                         app.dismiss_case_popup(true);
@@ -1755,43 +2338,6 @@ unsafe extern "system" fn popup_wnd_proc(
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-fn launch_protected_hci_proxy() {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let proxy = dir.join("pods-hci-proxy.exe");
-            if proxy.exists() {
-                let cmd = format!(
-                    "Start-Process -FilePath '{}' -Verb RunAs",
-                    proxy.to_string_lossy().replace('\'', "''")
-                );
-                let _ = std::process::Command::new("powershell.exe")
-                    .args(["-WindowStyle", "Hidden", "-Command", &cmd])
-                    .spawn();
-            }
-        }
-    }
-}
-
-fn launch_helper_script(script_name: &str) {
-    let script_path = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(script_name)))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::path::PathBuf::from("scripts").join(script_name));
-
-    if script_path.exists() {
-        let _ = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoExit",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                &script_path.to_string_lossy(),
-            ])
-            .spawn();
     }
 }
 

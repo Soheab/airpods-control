@@ -11,7 +11,6 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     eCommunications, eConsole, eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
@@ -23,6 +22,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MEDIA_PLAY_PAUSE,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
 const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
@@ -57,7 +57,8 @@ pub fn pause_media_if_playing() -> bool {
             if let Ok(session) = manager.GetCurrentSession() {
                 if let Ok(info) = session.GetPlaybackInfo() {
                     if let Ok(status) = info.PlaybackStatus() {
-                        if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                        if status
+                            == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
                         {
                             if let Ok(pause_op) = session.TryPauseAsync() {
                                 if pause_op.get().unwrap_or(false) {
@@ -217,6 +218,82 @@ pub fn query_paired_airpods(name_filter: &str) -> Option<PairedAirPodsStatus> {
     None
 }
 
+/// Keeps a `ConnectionStatusChanged` subscription on the paired AirPods alive.
+pub struct ConnectionWatch {
+    device: BluetoothDevice,
+    token: windows::Foundation::EventRegistrationToken,
+}
+
+impl Drop for ConnectionWatch {
+    fn drop(&mut self) {
+        let _ = self.device.RemoveConnectionStatusChanged(self.token);
+    }
+}
+
+/// Subscribes to connect/disconnect events of the paired AirPods matching `name_filter`.
+/// Each change posts `msg` to `hwnd` with `wparam` = 1 when connected, 0 when not.
+pub fn watch_airpods_connection(
+    name_filter: &str,
+    hwnd: isize,
+    msg: u32,
+) -> Option<ConnectionWatch> {
+    use windows::Foundation::TypedEventHandler;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+    let device = find_paired_airpods_device(name_filter)?;
+    let handler =
+        TypedEventHandler::<BluetoothDevice, windows::core::IInspectable>::new(move |sender, _| {
+            if let Some(dev) = sender.as_ref() {
+                let connected = dev
+                    .ConnectionStatus()
+                    .map(|s| s == BluetoothConnectionStatus::Connected)
+                    .unwrap_or(false);
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(hwnd as *mut _),
+                        msg,
+                        WPARAM(connected as usize),
+                        LPARAM(0),
+                    );
+                }
+            }
+            Ok(())
+        });
+    let token = device.ConnectionStatusChanged(&handler).ok()?;
+    Some(ConnectionWatch { device, token })
+}
+
+fn find_paired_airpods_device(name_filter: &str) -> Option<BluetoothDevice> {
+    let selector = BluetoothDevice::GetDeviceSelectorFromPairingState(true).ok()?;
+    let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)
+        .ok()?
+        .get()
+        .ok()?;
+    let filter_lower = name_filter.trim().to_lowercase();
+    for dev_info in devices {
+        let name_lower = dev_info
+            .Name()
+            .map(|s| s.to_string().to_lowercase())
+            .unwrap_or_default();
+        let matches = if !filter_lower.is_empty() {
+            name_lower.contains(&filter_lower)
+        } else {
+            name_lower.contains("airpods") || name_lower.contains("beats")
+        };
+        if matches {
+            if let Ok(dev) = dev_info
+                .Id()
+                .and_then(|id| BluetoothDevice::FromIdAsync(&id))
+                .and_then(|op| op.get())
+            {
+                return Some(dev);
+            }
+        }
+    }
+    None
+}
+
 /// Lists active Windows audio render endpoints and marks which one is currently default.
 pub fn list_audio_render_endpoints() -> Vec<AudioEndpointInfo> {
     let mut results = Vec::new();
@@ -272,16 +349,60 @@ pub fn list_audio_render_endpoints() -> Vec<AudioEndpointInfo> {
 // Used by standard Windows audio switchers (EarTrumpet, SoundSwitch, MagicPods) in user-space.
 #[windows_core::interface("f8679f50-850a-41cf-9c72-430f290290c8")]
 unsafe trait IPolicyConfig: windows_core::IUnknown {
-    unsafe fn GetMixFormat(&self, psz_device_name: PCWSTR, pp_format: *mut *mut std::ffi::c_void) -> HRESULT;
-    unsafe fn GetDeviceFormat(&self, psz_device_name: PCWSTR, b_default: i32, pp_format: *mut *mut std::ffi::c_void) -> HRESULT;
+    unsafe fn GetMixFormat(
+        &self,
+        psz_device_name: PCWSTR,
+        pp_format: *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn GetDeviceFormat(
+        &self,
+        psz_device_name: PCWSTR,
+        b_default: i32,
+        pp_format: *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
     unsafe fn ResetDeviceFormat(&self, psz_device_name: PCWSTR) -> HRESULT;
-    unsafe fn SetDeviceFormat(&self, psz_device_name: PCWSTR, p_endpoint_format: *const std::ffi::c_void, mix_format: *const std::ffi::c_void) -> HRESULT;
-    unsafe fn GetProcessingPeriod(&self, psz_device_name: PCWSTR, b_default: i32, pmft_default_period: *mut i64, pmft_minimum_period: *mut i64) -> HRESULT;
-    unsafe fn SetProcessingPeriod(&self, psz_device_name: PCWSTR, pmft_period: *const i64) -> HRESULT;
-    unsafe fn GetShareMode(&self, psz_device_name: PCWSTR, p_mode: *mut std::ffi::c_void) -> HRESULT;
-    unsafe fn SetShareMode(&self, psz_device_name: PCWSTR, mode: *const std::ffi::c_void) -> HRESULT;
-    unsafe fn GetPropertyValue(&self, psz_device_name: PCWSTR, b_fx_store: i32, key: *const PROPERTYKEY, pv: *mut std::ffi::c_void) -> HRESULT;
-    unsafe fn SetPropertyValue(&self, psz_device_name: PCWSTR, b_fx_store: i32, key: *const PROPERTYKEY, pv: *const std::ffi::c_void) -> HRESULT;
+    unsafe fn SetDeviceFormat(
+        &self,
+        psz_device_name: PCWSTR,
+        p_endpoint_format: *const std::ffi::c_void,
+        mix_format: *const std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn GetProcessingPeriod(
+        &self,
+        psz_device_name: PCWSTR,
+        b_default: i32,
+        pmft_default_period: *mut i64,
+        pmft_minimum_period: *mut i64,
+    ) -> HRESULT;
+    unsafe fn SetProcessingPeriod(
+        &self,
+        psz_device_name: PCWSTR,
+        pmft_period: *const i64,
+    ) -> HRESULT;
+    unsafe fn GetShareMode(
+        &self,
+        psz_device_name: PCWSTR,
+        p_mode: *mut std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn SetShareMode(
+        &self,
+        psz_device_name: PCWSTR,
+        mode: *const std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn GetPropertyValue(
+        &self,
+        psz_device_name: PCWSTR,
+        b_fx_store: i32,
+        key: *const PROPERTYKEY,
+        pv: *mut std::ffi::c_void,
+    ) -> HRESULT;
+    unsafe fn SetPropertyValue(
+        &self,
+        psz_device_name: PCWSTR,
+        b_fx_store: i32,
+        key: *const PROPERTYKEY,
+        pv: *const std::ffi::c_void,
+    ) -> HRESULT;
     unsafe fn SetDefaultEndpoint(&self, psz_device_name: PCWSTR, role: u32) -> HRESULT;
     unsafe fn SetEndpointVisibility(&self, psz_device_name: PCWSTR, b_visible: i32) -> HRESULT;
 }
@@ -468,9 +589,13 @@ fn open_airpods_endpoint_volume(name_filter: &str) -> Option<IAudioEndpointVolum
                 .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia))
                 .ok()?
         } else {
-            enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?
+            enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .ok()?
         };
-        device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
+        device
+            .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+            .ok()
     }
 }
 
@@ -503,8 +628,51 @@ pub fn set_airpods_mute(name_filter: &str, muted: bool) {
 // Native Windows Toast Notification & DWM Mica Backdrop Helpers
 // ============================================================================
 
-/// Sends a clean Windows native toast notification (using safe PowerShell/WinRT ToastNotifier).
-pub fn send_low_battery_toast(title: &str, body: &str) {
+/// AppUserModelID that PodsControl's notifications are shown under.
+const APP_USER_MODEL_ID: &str = "Soheab.PodsControl";
+
+/// Registers PodsControl's own notification identity for this user, so toasts show as
+/// "PodsControl" in Action Center and Settings > Notifications instead of borrowing another
+/// app's identity. Unpackaged apps register under `HKCU\Software\Classes\AppUserModelId`.
+pub fn register_notification_identity() {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    let key_path = HSTRING::from(format!(
+        "Software\\Classes\\AppUserModelId\\{APP_USER_MODEL_ID}"
+    ));
+    unsafe {
+        let mut key = HKEY::default();
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &key_path,
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        )
+        .is_ok()
+        {
+            let name: Vec<u16> = "PodsControl\0".encode_utf16().collect();
+            let bytes = std::slice::from_raw_parts(name.as_ptr() as *const u8, name.len() * 2);
+            let _ = RegSetValueExW(
+                key,
+                windows::core::w!("DisplayName"),
+                0,
+                REG_SZ,
+                Some(bytes),
+            );
+            let _ = RegCloseKey(key);
+        }
+    }
+}
+
+/// Shows a Windows toast notification under PodsControl's own identity.
+pub fn send_toast(title: &str, body: &str) {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
@@ -524,13 +692,8 @@ pub fn send_low_battery_toast(title: &str, body: &str) {
     if let Ok(doc) = XmlDocument::new() {
         if doc.LoadXml(&HSTRING::from(xml)).is_ok() {
             if let Ok(toast) = ToastNotification::CreateToastNotification(&doc) {
-                // Use standard Windows PowerShell AppUserModelID so unpackaged single-exe apps can show toasts cleanly
-                let app_id = HSTRING::from(
-                    r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe",
-                );
-                if let Ok(notifier) =
-                    ToastNotificationManager::CreateToastNotifierWithId(&app_id)
-                {
+                let app_id = HSTRING::from(APP_USER_MODEL_ID);
+                if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&app_id) {
                     let _ = notifier.Show(&toast);
                 }
             }
@@ -543,9 +706,9 @@ pub fn send_low_battery_toast(title: &str, body: &str) {
 pub fn apply_fluent_mica_window_style(hwnd_isize: isize, transient_acrylic: bool) {
     use windows::Win32::Foundation::{BOOL, HWND};
     use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_ROUND, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows::Win32::UI::Controls::MARGINS;
 

@@ -106,35 +106,25 @@ if (Test-Path $cargoToml) {
     try {
         # Stop running instance if updating
         Get-Process -Name "airpods-control" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$ErrorActionPreference = "Continue"
-& cargo build --release --target $targetTriple
-$buildExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-if ($buildExit -ne 0) {
-    throw "cargo build failed with exit code $buildExit"
-}
+        $ErrorActionPreference = "Continue"
+        & cargo build --release --target $targetTriple
+        $buildExit = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($buildExit -ne 0) {
+            throw "cargo build failed with exit code $buildExit"
+        }
 
         # Ensure running instances are stopped right before overwriting binaries
-        Get-Process -Name "airpods-control", "pods-hci-proxy" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name "airpods-control" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 250
 
         $builtExe = Join-Path $repoRoot "target\$targetTriple\release\airpods-control.exe"
-        $builtProxy = Join-Path $repoRoot "target\$targetTriple\release\pods-hci-proxy.exe"
         $installDir = Join-Path $env:LOCALAPPDATA "PodsControl"
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
         $installedExe = Join-Path $installDir "airpods-control.exe"
         Copy-Item -Path $builtExe -Destination $installedExe -Force
-        if (Test-Path $builtProxy) {
-            Copy-Item -Path $builtProxy -Destination (Join-Path $installDir "pods-hci-proxy.exe") -Force
-        }
-
-        # Copy safety & restore helper scripts next to the installed binary
-        foreach ($scriptName in @("hci-proxy-setup.ps1", "bind-winusb.ps1", "restore-bluetooth.ps1")) {
-            $srcScript = Join-Path $repoRoot "scripts\$scriptName"
-            if (Test-Path $srcScript) {
-                Copy-Item -Path $srcScript -Destination (Join-Path $installDir $scriptName) -Force
-            }
-        }
+        Copy-Item -Path (Join-Path $repoRoot "update.ps1") -Destination (Join-Path $installDir "update.ps1") -Force
+        Copy-Item -Path (Join-Path $repoRoot "uninstall.ps1") -Destination (Join-Path $installDir "uninstall.ps1") -Force
 
         Write-Host "      Installed to: $installedExe" -ForegroundColor Green
 
