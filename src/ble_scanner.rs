@@ -78,7 +78,7 @@ impl SafeBleScanner {
                                             reader.UnconsumedBufferLength().unwrap_or(0) as usize;
                                         if (9..=64).contains(&len) {
                                             let mut bytes = vec![0u8; len];
-                                            if reader.ReadBytes(&mut bytes).is_ok() && rssi >= -80 {
+                                            if reader.ReadBytes(&mut bytes).is_ok() {
                                                 if let Some(report) =
                                                     parse_apple_ble_payload(&bytes)
                                                 {

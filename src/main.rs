@@ -790,7 +790,7 @@ impl AppController {
     fn on_ble_wake(&mut self) {
         let mut visual_changed = false;
         while let Ok(update) = self.ble_rx.try_recv() {
-            if update.rssi < self.config.min_rssi_dbm.max(-68) {
+            if update.rssi < self.config.min_rssi_dbm {
                 continue;
             }
 
