@@ -57,14 +57,15 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMenu,
-    KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage,
-    CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG,
-    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenu,
+    TranslateMessage, CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL, IDC_ARROW,
+    MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT,
+    WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 10;
@@ -97,6 +98,9 @@ const SYSMENU_PLAY_PAUSE: usize = 0x2010;
 const SYSMENU_MUTE: usize = 0x2020;
 const SYSMENU_CONNECT: usize = 0x2030;
 
+/// Message id Explorer broadcasts when the taskbar is (re)created, e.g. after Explorer restarts.
+static TASKBAR_CREATED_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 thread_local! {
     static APP: RefCell<Option<AppController>> = const { RefCell::new(None) };
 }
@@ -127,6 +131,13 @@ fn main() {
         };
         pair
     };
+
+    unsafe {
+        TASKBAR_CREATED_MSG.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
 
     let mut controller = AppController::new(d2d, main_hwnd, popup_hwnd);
     controller.init_tray_and_hotkeys();
@@ -433,6 +444,25 @@ impl AppController {
                 // 'N'
             }
         }
+    }
+
+    /// Adds the tray icon again after Explorer restarts; Explorer forgets every icon then.
+    fn readd_tray_icon(&mut self) {
+        unsafe {
+            let nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.main_hwnd,
+                uID: 1,
+                uFlags: NIF_MESSAGE | NIF_ICON,
+                uCallbackMessage: WM_TRAYICON,
+                hIcon: self.current_hicon.unwrap_or_default(),
+                ..Default::default()
+            };
+            let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        }
+        // Force the next update to rewrite the icon and tooltip.
+        self.last_tray_sig = (Some(255), false, false);
+        self.update_tray_icon_if_changed();
     }
 
     fn update_tray_icon_if_changed(&mut self) {
@@ -1568,6 +1598,21 @@ unsafe extern "system" fn main_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let taskbar_created = TASKBAR_CREATED_MSG.load(std::sync::atomic::Ordering::Relaxed);
+    if taskbar_created != 0 && msg == taskbar_created {
+        APP.with(|cell| {
+            if let Some(ref mut app) = cell
+                .try_borrow_mut()
+                .ok()
+                .as_deref_mut()
+                .and_then(|o| o.as_mut())
+            {
+                app.readd_tray_icon();
+            }
+        });
+        return LRESULT(0);
+    }
+
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
