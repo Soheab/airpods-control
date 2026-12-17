@@ -297,7 +297,9 @@ fn write_overlapped(handle: HANDLE, data: &[u8]) -> bool {
             if wait == WAIT_OBJECT_0 {
                 GetOverlappedResult(handle, &ov, &mut written, false).is_ok()
             } else {
+                // Wait for the cancelled write to finish before `ov` goes out of scope.
                 let _ = CancelIoEx(handle, Some(&ov));
+                let _ = GetOverlappedResult(handle, &ov, &mut written, true);
                 false
             }
         } else {
@@ -413,7 +415,10 @@ fn run_magicaap_worker(
 
     unsafe {
         if read_pending {
+            // The kernel still owns `chunk` and `ov` until the cancelled read completes.
+            let mut ignored: u32 = 0;
             let _ = CancelIoEx(handle, Some(&ov));
+            let _ = GetOverlappedResult(handle, &ov, &mut ignored, true);
         }
         let _ = CloseHandle(read_event);
         let _ = CloseHandle(handle);
