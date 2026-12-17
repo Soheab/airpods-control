@@ -1,6 +1,6 @@
 //! Apple Continuity BLE Proximity Pairing (`0x004C` / `0x07`) & AAP (`PSM 0x1001`) Protocol Engine.
 //!
-//! 100% pure Rust, zero unsafe code, unit-tested parser and packet builder.
+//! Pure Rust parser and packet builder with no `unsafe` code.
 
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -250,14 +250,15 @@ fn decode_ble_battery_nibble(nibble: u8) -> Option<u8> {
 
 /// Parses raw manufacturer data payload (excluding the 2-byte `0x004C` Company ID, as delivered by WinRT `BluetoothLEManufacturerData.Data`).
 ///
-/// Expected layout (25 bytes, starting with `0x07, 0x19`):
-/// - `data[0]`: `0x07` (Proximity Pairing type)
-/// - `data[1]`: `0x19` (25 bytes remaining / sub-length)
-/// - `data[2..=3]`: Model ID (`u16` big-endian, e.g., `[0x0E, 0x20]` -> `0x0E20`)
-/// - `data[4]`: Status / Orientation (`bit 5` / `0x20` = `is_flipped`, `bit 1` & `bit 3` = in-ear flags)
-/// - `data[5]`: Pod batteries (`high nibble` = pod A, `low nibble` = pod B)
-/// - `data[6]`: Charging flags (`high nibble`: bit 0 = pod A, bit 1 = pod B, bit 2 = case) & Case battery (`low nibble`)
-/// - `data[7]`: Lid open counter (`bits 0..=2` or full byte counter)
+/// Expected layout (the full buffer prefixed with `4C 00` is also accepted):
+/// - `[0]`: `0x07` (Proximity Pairing type)
+/// - `[1]`: `0x19` (remaining length)
+/// - `[2]`: prefix byte (`0x01` / `0x00`)
+/// - `[3..=4]`: Model ID (`u16` big-endian, e.g. `[0x0E, 0x20]` -> `0x0E20`)
+/// - `[5]`: status: bit 5 (`0x20`) clear = flipped orientation, bits 1 and 3 = in-ear flags
+/// - `[6]`: pod batteries (high and low nibble)
+/// - `[7]`: charging flags (high nibble: bit 0/1 = pods, bit 2 = case) and case battery (low nibble)
+/// - `[8]`: lid open counter
 pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
     // Allow either raw payload starting at 0x07 or full buffer prefixed with 4C 00
     let payload = if data.len() >= 27 && data[0] == 0x4C && data[1] == 0x00 {
@@ -276,13 +277,8 @@ pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
     let model_id = u16::from_be_bytes([payload[3], payload[4]]);
     let model = AirPodsModel::from_model_id(model_id);
 
-    // Byte 5: high nibble (char 10) has flip bit (bit 1 of nibble = 0x20 of byte? Wait: char 10 is bits 4..7 of byte 5:
-    // In OpenPods: isFlipped = (Integer.parseInt(""+str.charAt(10), 16) & 0x02) == 0 !
-    // Wait: let's check OpenPods exact logic!
-    // In OpenPods:
-    // char 10 is high nibble of payload[5], char 11 is low nibble of payload[5].
-    // Bit 1 of char 10 is bit 5 (`0x20`) of payload[5]: `(nibble10 & 0x02) == 0` means flipped when bit 5 is 0!
-    // And in-ear bits are in char 11 (low nibble of payload[5]): bit 1 (`0x02`) and bit 3 (`0x08`).
+    // Byte 5: the high nibble's bit 1 (`0x20`) is clear when the buds are flipped (same rule
+    // as OpenPods). The low nibble holds the in-ear flags in bits 1 (`0x02`) and 3 (`0x08`).
     let status = payload[5];
     let nibble_10 = (status >> 4) & 0x0F;
     let nibble_11 = status & 0x0F;
