@@ -42,6 +42,9 @@ pub enum UiAction {
     ToggleMediaPlayPause,
     SetListeningMode(ListeningMode),
     SetConversationAwareness(bool),
+    /// Change an AirPods setting over AAP and remember it (`protocol::control` id, value).
+    #[allow(dead_code)] // Pushed by the AirPods settings tab.
+    SetAapControl(u8, [u8; 4]),
     TriggerTestPopup,
     #[allow(dead_code)]
     CycleSerialPort,

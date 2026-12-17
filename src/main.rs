@@ -983,6 +983,13 @@ impl AppController {
             match msg {
                 BridgeStatus::Connected => {
                     self.state.aap_bridge_connected = true;
+                    // Re-apply the settings chosen in PodsControl; another (Apple) device may
+                    // have changed them since. Sent after the handshake by the bridge worker.
+                    if let Some(ref bridge) = self.aap_bridge {
+                        for (id, data) in &self.config.aap_overrides {
+                            bridge.set_control(*id, *data);
+                        }
+                    }
                 }
                 BridgeStatus::Disconnected => {
                     self.state.aap_bridge_connected = false;
@@ -1451,6 +1458,17 @@ impl AppController {
                         bridge.set_listening_mode(mode);
                     }
                     self.ui.wake_animations(700);
+                    self.ensure_anim_timer();
+                }
+                UiAction::SetAapControl(id, data) => {
+                    if let Some(ref bridge) = self.aap_bridge {
+                        bridge.set_control(id, data);
+                        // Show the change straight away; the AirPods echo the new value back.
+                        self.state.aap_settings.apply(id, data);
+                        self.config.aap_overrides.insert(id, data);
+                        self.config.save();
+                    }
+                    self.ui.wake_animations(400);
                     self.ensure_anim_timer();
                 }
                 UiAction::SetConversationAwareness(enabled) => {

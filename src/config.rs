@@ -39,6 +39,10 @@ pub struct AppConfig {
     pub enable_global_hotkeys: bool,
     /// Start automatically when logging into Windows.
     pub run_on_startup: bool,
+    /// AirPods settings changed in PodsControl (AAP control id -> value). They are sent again
+    /// every time the AAP bridge connects, because Apple devices overwrite some of them
+    /// (press-and-hold in particular) when the AirPods connect to them.
+    pub aap_overrides: std::collections::BTreeMap<u8, [u8; 4]>,
 }
 
 impl Default for AppConfig {
@@ -59,6 +63,7 @@ impl Default for AppConfig {
             aap_serial_port: String::new(),
             enable_global_hotkeys: true,
             run_on_startup: false,
+            aap_overrides: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -229,6 +234,15 @@ mod tests {
     fn unknown_fields_are_ignored() {
         let cfg = AppConfig::from_json(r#"{ "single_airpod_mode": true, "removed": 1 }"#);
         assert!(cfg.expect("parses").single_airpod_mode);
+    }
+
+    #[test]
+    fn aap_overrides_round_trip() {
+        let mut cfg = AppConfig::default();
+        cfg.aap_overrides.insert(0x1A, [0x06, 0, 0, 0]);
+        let json = serde_json::to_string(&cfg).expect("serializes");
+        let back = AppConfig::from_json(&json).expect("parses");
+        assert_eq!(back.aap_overrides.get(&0x1A), Some(&[0x06, 0, 0, 0]));
     }
 
     #[test]
