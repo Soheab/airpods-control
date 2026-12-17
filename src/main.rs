@@ -106,14 +106,24 @@ thread_local! {
 }
 
 fn main() {
-    // Single-instance check: if PodsControl is already running, clicking the Taskbar/Start icon
-    // simply pops open the existing Liquid Glass flyout instead of spawning a duplicate!
+    // Single instance: a second launch shows the running instance's window and exits.
+    // The named mutex closes the race where two launches both start before either window
+    // exists (e.g. the login entry and a manual start at the same time).
     unsafe {
-        if let Ok(existing) = FindWindowW(w!("PodsControlLiquidMain"), PCWSTR::null()) {
-            if !existing.is_invalid() {
-                let _ = PostMessageW(existing, WM_SHOW_EXISTING, WPARAM(0), LPARAM(0));
-                return;
+        use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows::Win32::System::Threading::CreateMutexW;
+
+        let mutex = CreateMutexW(None, false, w!("Local\\PodsControl.SingleInstance"));
+        let already_running = mutex.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS;
+        // Keep the mutex handle open for the life of the process.
+        std::mem::forget(mutex);
+        if already_running {
+            if let Ok(existing) = FindWindowW(w!("PodsControlLiquidMain"), PCWSTR::null()) {
+                if !existing.is_invalid() {
+                    let _ = PostMessageW(existing, WM_SHOW_EXISTING, WPARAM(0), LPARAM(0));
+                }
             }
+            return;
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
