@@ -73,11 +73,15 @@ const WM_BRIDGE_WAKE: u32 = WM_APP + 12;
 const WM_SHOW_EXISTING: u32 = WM_APP + 13;
 const WM_UPDATE_WAKE: u32 = WM_APP + 14;
 const WM_CONNECTION_CHANGED: u32 = WM_APP + 15;
+const WM_BLE_STOPPED: u32 = WM_APP + 16;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 const TIMER_ANIM: usize = 1;
 const TIMER_VOL_SYNC: usize = 2;
 const TIMER_EAR_PAUSE: usize = 3;
+const TIMER_BLE_RETRY: usize = 4;
+/// How often to try restarting BLE scanning while it is down.
+const BLE_RETRY_MS: u32 = 15_000;
 const FRAME_INTERVAL_MS: u32 = 16; // Silky 60fps DWM-synced physics, auto-killed to 0% CPU when settled!
 
 const HK_TOGGLE_UI: i32 = 101;
@@ -294,8 +298,10 @@ struct AppController {
     popup_mouse: Option<(f32, f32)>,
 
     // Safe Passive BLE + Optional Serial AAP Bridge
-    _ble_scanner: Option<SafeBleScanner>,
+    ble_scanner: Option<SafeBleScanner>,
     ble_rx: Receiver<BleAdvertisementUpdate>,
+    /// Kept to restart scanning after Bluetooth was off or the watcher stopped.
+    ble_tx: Sender<BleAdvertisementUpdate>,
     aap_bridge: Option<AapSerialBridge>,
     bridge_tx: Sender<BridgeStatus>,
     bridge_rx: Receiver<BridgeStatus>,
@@ -336,7 +342,19 @@ impl AppController {
         let ui = LiquidUiState::new(&config);
 
         let (ble_tx, ble_rx) = mpsc::channel();
-        let ble_scanner = SafeBleScanner::start(ble_tx, main_hwnd.0 as isize, WM_BLE_WAKE).ok();
+        let ble_scanner = SafeBleScanner::start(
+            ble_tx.clone(),
+            main_hwnd.0 as isize,
+            WM_BLE_WAKE,
+            WM_BLE_STOPPED,
+        )
+        .ok();
+        if ble_scanner.is_none() {
+            // Bluetooth may be off at startup: keep trying in the background.
+            unsafe {
+                SetTimer(main_hwnd, TIMER_BLE_RETRY, BLE_RETRY_MS, None);
+            }
+        }
 
         let (bridge_tx, bridge_rx) = mpsc::channel();
         let (update_tx, update_rx) = mpsc::channel();
@@ -381,7 +399,8 @@ impl AppController {
             state: AirPodsState::default(),
             ui,
             popup_mouse: None,
-            _ble_scanner: ble_scanner,
+            ble_scanner,
+            ble_tx,
             ble_rx,
             aap_bridge,
             bridge_tx,
@@ -1241,6 +1260,31 @@ impl AppController {
         self.update_tray_icon_if_changed();
     }
 
+    /// Starts BLE scanning again if it isn't running; schedules another try if that fails.
+    fn ensure_ble_scanner(&mut self) {
+        if self.ble_scanner.as_ref().is_some_and(|s| s.is_running()) {
+            unsafe {
+                let _ = KillTimer(self.main_hwnd, TIMER_BLE_RETRY);
+            }
+            return;
+        }
+        self.ble_scanner = None;
+        self.ble_scanner = SafeBleScanner::start(
+            self.ble_tx.clone(),
+            self.main_hwnd.0 as isize,
+            WM_BLE_WAKE,
+            WM_BLE_STOPPED,
+        )
+        .ok();
+        unsafe {
+            if self.ble_scanner.is_some() {
+                let _ = KillTimer(self.main_hwnd, TIMER_BLE_RETRY);
+            } else {
+                SetTimer(self.main_hwnd, TIMER_BLE_RETRY, BLE_RETRY_MS, None);
+            }
+        }
+    }
+
     fn check_for_updates(&self, user_initiated: bool) {
         updater::check_in_background(
             self.update_tx.clone(),
@@ -1658,6 +1702,25 @@ unsafe extern "system" fn main_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_BLE_RETRY => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.ensure_ble_scanner();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_BLE_STOPPED => {
+            // The watcher stopped on its own (Bluetooth off, sleep, adapter reset). Retry
+            // shortly instead of restarting immediately, which would just fail again.
+            let _ = SetTimer(hwnd, TIMER_BLE_RETRY, BLE_RETRY_MS, None);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_EAR_PAUSE => {
             let _ = KillTimer(hwnd, TIMER_EAR_PAUSE);
             APP.with(|cell| {
@@ -1897,6 +1960,8 @@ unsafe extern "system" fn main_wnd_proc(
                         // (On disconnect the state is kept, so a pending pause still completes.)
                         app.prev_in_ear_count = None;
                         app.pending_pause_since = None;
+                        // Bluetooth is clearly up again; don't wait for the retry timer.
+                        app.ensure_ble_scanner();
                     }
                     app.update_tray_icon_if_changed();
                     if app.main_visible {

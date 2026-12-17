@@ -29,10 +29,14 @@ pub struct SafeBleScanner {
 
 impl SafeBleScanner {
     /// Starts passive user-space BLE scanning filtered strictly to Apple Company ID (`0x004C`).
+    ///
+    /// `stopped_msg` is posted to `notify_hwnd` if the watcher stops on its own, for example
+    /// when Bluetooth is turned off or the PC resumes from sleep.
     pub fn start(
         tx: Sender<BleAdvertisementUpdate>,
         notify_hwnd: isize,
         wake_msg: u32,
+        stopped_msg: u32,
     ) -> windows::core::Result<Self> {
         let watcher = BluetoothLEAdvertisementWatcher::new()?;
         // Passive mode listens in controller hardware without transmitting scan requests
@@ -120,9 +124,31 @@ impl SafeBleScanner {
         });
 
         watcher.Received(&handler)?;
+
+        let stopped_handler = TypedEventHandler::<
+            BluetoothLEAdvertisementWatcher,
+            windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStoppedEventArgs,
+        >::new(move |_, _| {
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(notify_hwnd as *mut std::ffi::c_void),
+                    stopped_msg,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            Ok(())
+        });
+        watcher.Stopped(&stopped_handler)?;
         watcher.Start()?;
 
         Ok(Self { watcher })
+    }
+
+    /// True while the watcher is scanning (or about to).
+    pub fn is_running(&self) -> bool {
+        use windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStatus as S;
+        matches!(self.watcher.Status(), Ok(S::Started) | Ok(S::Created))
     }
 
     pub fn stop(&self) {
