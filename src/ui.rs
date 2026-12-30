@@ -10,8 +10,11 @@ use crate::win_integration::AudioEndpointInfo;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+mod audio;
 mod controls;
 mod settings;
+mod widgets;
+pub use widgets::HOVER_TEXT_DELAY;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP};
 
 pub const MAIN_W: f32 = 368.0;
@@ -150,7 +153,9 @@ pub struct LiquidUiState {
     dragging_slider: Option<DragSlider>,
     /// Controls tab scroll offset and its maximum (updated while drawing).
     controls_scroll: Cell<f32>,
-    controls_max_scroll: Cell<f32>,
+    audio_scroll: Cell<f32>,
+    /// When the pointer moved onto what it is over now.
+    hover_since: Instant,
     /// Settings tab scroll offset (clamped while drawing).
     settings_scroll: Cell<f32>,
     /// Adaptive slider track and last value sent, while it is being dragged.
@@ -205,7 +210,8 @@ impl LiquidUiState {
             update_user_checked: false,
             dragging_slider: None,
             controls_scroll: Cell::new(0.0),
-            controls_max_scroll: Cell::new(0.0),
+            audio_scroll: Cell::new(0.0),
+            hover_since: Instant::now(),
             settings_scroll: Cell::new(0.0),
             adaptive_drag: None,
             dragging_navbar: false,
@@ -533,6 +539,7 @@ impl LiquidUiState {
         let sig = self.compute_hover_sig(mx, my, state);
         if sig != self.last_hover_sig {
             self.last_hover_sig = sig;
+            self.hover_since = Instant::now();
             self.wake_animations(220);
             return true;
         }
@@ -541,11 +548,10 @@ impl LiquidUiState {
 
     fn compute_hover_sig(&self, mx: f32, my: f32, state: &AirPodsState) -> u32 {
         let mut s: u32 = 0;
-        if RectF::new(MAIN_W - 76.0, 16.0, 28.0, 28.0).contains(mx, my) {
-            s |= 1 << 0;
-        }
-        if RectF::new(MAIN_W - 42.0, 16.0, 28.0, 28.0).contains(mx, my) {
-            s |= 1 << 1;
+        for i in 0..3 {
+            if widgets::header_button(i).contains(mx, my) {
+                s |= 1 << (20 + i);
+            }
         }
         let bar = NAVBAR;
         if bar.contains(mx, my) {
@@ -586,22 +592,10 @@ impl LiquidUiState {
                     s |= 1 << 14;
                 }
             }
-            ActiveTab::Controls | ActiveTab::Settings => {
+            ActiveTab::Controls | ActiveTab::AudioOutput | ActiveTab::Settings => {
                 // Rows are laid out dynamically; a coarse pointer grid is enough for hover.
                 s |= ((my.max(0.0) / 6.0) as u32 & 0x7F) << 5;
                 s |= ((mx.max(0.0) / 12.0) as u32 & 0x1F) << 12;
-            }
-            ActiveTab::AudioOutput => {
-                if Self::audio_refresh_rect().contains(mx, my) {
-                    s |= 1 << 5;
-                }
-                for i in 0..5 {
-                    if RectF::new(24.0, 144.0 + (i as f32) * 56.0, MAIN_W - 48.0, 48.0)
-                        .contains(mx, my)
-                    {
-                        s |= (i as u32 + 1) << 6;
-                    }
-                }
             }
         }
         s
@@ -693,15 +687,18 @@ impl LiquidUiState {
         self.wake_animations(900);
 
         // 1. Header Circular Glass Buttons (`Preview Popup` & `Hide`) + Drag Area
-        let btn_close = RectF::new(MAIN_W - 42.0, 16.0, 28.0, 28.0);
-        let btn_sparkle = RectF::new(MAIN_W - 76.0, 16.0, 28.0, 28.0);
-        if btn_close.contains(mx, my) {
-            actions.push(UiAction::HideToTray);
-            return;
-        }
-        if btn_sparkle.contains(mx, my) {
-            actions.push(UiAction::TriggerTestPopup);
-            return;
+        for (i, action) in [
+            UiAction::HideToTray,
+            UiAction::QuitApp,
+            UiAction::TriggerTestPopup,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if widgets::header_button(i).contains(mx, my) {
+                actions.push(action);
+                return;
+            }
         }
         if my < 54.0 {
             actions.push(UiAction::StartWindowDrag);
@@ -800,18 +797,7 @@ impl LiquidUiState {
                 self.controls_on_left_down(mx, my, state, actions);
             }
             ActiveTab::AudioOutput => {
-                if Self::audio_refresh_rect().contains(mx, my) {
-                    actions.push(UiAction::RefreshAudioEndpoints);
-                    return;
-                }
-
-                for (i, ep) in endpoints.iter().take(5).enumerate() {
-                    let row = RectF::new(24.0, 144.0 + (i as f32) * 56.0, MAIN_W - 48.0, 48.0);
-                    if row.contains(mx, my) && !ep.is_default {
-                        actions.push(UiAction::SelectAudioEndpoint(ep.id.clone()));
-                        return;
-                    }
-                }
+                self.audio_on_left_down(mx, my, cfg, endpoints, actions);
             }
             ActiveTab::Settings => {
                 self.settings_on_left_down(mx, my, state, cfg, actions);
@@ -872,6 +858,8 @@ impl LiquidUiState {
         actions: &mut Vec<UiAction>,
     ) {
         self.mouse = Some((mx, my));
+        // What is under the pointer moves away, so its hover text goes too.
+        self.hover_since = Instant::now();
         if delta_notches.abs() < 0.01 {
             return;
         }
@@ -886,7 +874,7 @@ impl LiquidUiState {
         };
 
         match self.active_tab {
-            ActiveTab::Controls => self.scroll_controls(delta_notches),
+            ActiveTab::Controls => self.scroll_controls(delta_notches, state),
             ActiveTab::Overview => {
                 let seek_r = Self::overview_seek_rect();
                 if state.media_duration_secs > 1.0
@@ -912,7 +900,7 @@ impl LiquidUiState {
                 }
             }
             ActiveTab::Settings => self.scroll_settings(delta_notches, state),
-            ActiveTab::AudioOutput => {}
+            ActiveTab::AudioOutput => self.scroll_audio(delta_notches, endpoints),
         }
     }
 
@@ -954,10 +942,6 @@ impl LiquidUiState {
 
     fn overview_vol_rect() -> RectF {
         RectF::new(26.0, 499.0, MAIN_W - 52.0, 18.0)
-    }
-
-    fn audio_refresh_rect() -> RectF {
-        RectF::new(MAIN_W - 96.0, 108.0, 70.0, 24.0)
     }
 
     /// The update status as the card shows it: "Checking" while a manual check is held.
@@ -1142,7 +1126,7 @@ impl LiquidUiState {
         match self.shown_tab(state) {
             ActiveTab::Overview => self.render_overview_tab(p, state, phase),
             ActiveTab::Controls => self.render_controls_tab(p, state),
-            ActiveTab::AudioOutput => self.render_audio_tab(p, state, endpoints, phase),
+            ActiveTab::AudioOutput => self.render_audio_tab(p, endpoints, phase),
             ActiveTab::Settings => self.render_settings_tab(p, state, cfg),
         }
 
@@ -1229,6 +1213,8 @@ impl LiquidUiState {
                 0.9,
             );
         }
+
+        self.render_hover_text(p, state, cfg, endpoints);
     }
 
     fn render_header(&self, p: &D2DPainter, state: &AirPodsState) {
@@ -1250,7 +1236,7 @@ impl LiquidUiState {
         // Crisp Display Title + Subtitle
         p.text(
             &state.device_name,
-            RectF::new(33.0, 12.0, MAIN_W - 118.0, 24.0),
+            RectF::new(33.0, 12.0, MAIN_W - 152.0, 24.0),
             TextStyle::DisplayTitle,
             TXT_PRIMARY,
             AlignH::Left,
@@ -1269,39 +1255,25 @@ impl LiquidUiState {
         };
         p.text(
             &status_label,
-            RectF::new(33.0, 34.0, MAIN_W - 118.0, 15.0),
+            RectF::new(33.0, 34.0, MAIN_W - 152.0, 15.0),
             TextStyle::MicroCaps,
             TXT_SECONDARY,
             AlignH::Left,
             true,
         );
 
-        // Circular Liquid Glass Icon Buttons (Sparkle Preview + Hide)
-        let btn_sparkle = RectF::new(MAIN_W - 76.0, 16.0, 28.0, 28.0);
-        let hov_sp = self
-            .mouse
-            .map(|(x, y)| btn_sparkle.contains(x, y))
-            .unwrap_or(false);
-        p.draw_glass_button(btn_sparkle, 14.0, hov_sp);
-        p.icon_sparkle(
-            btn_sparkle.cx(),
-            btn_sparkle.cy(),
-            6.2,
-            if hov_sp { IOS_CYAN } else { TXT_PRIMARY },
-        );
-
-        let btn_close = RectF::new(MAIN_W - 42.0, 16.0, 28.0, 28.0);
-        let hov_cl = self
-            .mouse
-            .map(|(x, y)| btn_close.contains(x, y))
-            .unwrap_or(false);
-        p.draw_glass_button(btn_close, 14.0, hov_cl);
-        p.icon_close(
-            btn_close.cx(),
-            btn_close.cy(),
-            5.8,
-            if hov_cl { TXT_PRIMARY } else { TXT_SECONDARY },
-        );
+        // Hide, quit and preview, from right to left
+        for i in 0..3 {
+            let r = widgets::header_button(i);
+            let hov = self.mouse.is_some_and(|(x, y)| r.contains(x, y));
+            p.draw_glass_button(r, 14.0, hov);
+            let idle = if hov { TXT_PRIMARY } else { TXT_SECONDARY };
+            match i {
+                0 => p.icon_close(r.cx(), r.cy(), 5.8, idle),
+                1 => p.icon_power(r.cx(), r.cy(), 5.6, if hov { IOS_CORAL } else { idle }),
+                _ => p.icon_sparkle(r.cx(), r.cy(), 6.2, if hov { IOS_CYAN } else { idle }),
+            }
+        }
     }
 
     fn render_segmented_tabs(&self, p: &D2DPainter, state: &AirPodsState) {
@@ -1357,7 +1329,7 @@ impl LiquidUiState {
     fn render_overview_tab(&self, p: &D2DPainter, state: &AirPodsState, phase: f32) {
         // 1. Studio Hero Card
         let hero = RectF::new(14.0, 98.0, MAIN_W - 28.0, 212.0);
-        p.draw_liquid_card(hero, 20.0, self.mouse, 0.0, None);
+        p.draw_liquid_card(hero, 18.0, self.mouse, 0.0, None);
 
         let stage = RectF::new(hero.x + 6.0, hero.y + 4.0, hero.w - 12.0, 90.0);
         p.draw_spatial_silk_waves(
@@ -1498,7 +1470,7 @@ impl LiquidUiState {
             );
         } else if state.is_default_output {
             let disc_fg = lerp_col(col(255, 176, 170, 0.96), col(255, 224, 220, 1.0), hov);
-            p.icon_equalizer(cta.x + 74.0, cta.cy(), 13.0, disc_fg, phase, true);
+            p.icon_equalizer(cta.x + 92.0, cta.cy(), 13.0, disc_fg, phase, true);
             p.text(
                 "Disconnect AirPods",
                 RectF::new(cta.x + 18.0, cta.y, cta.w - 18.0, cta.h),
@@ -1508,7 +1480,7 @@ impl LiquidUiState {
                 false,
             );
         } else {
-            p.icon_airpods(cta.x + 84.0, cta.cy(), 13.5, TXT_PRIMARY);
+            p.icon_airpods(cta.x + 101.0, cta.cy(), 13.5, TXT_PRIMARY);
             p.text(
                 "Connect AirPods",
                 RectF::new(cta.x + 18.0, cta.y, cta.w - 18.0, cta.h),
@@ -1781,7 +1753,7 @@ impl LiquidUiState {
 
         p.text(
             title_txt,
-            RectF::new(card.x + 14.0, card.y + 8.0, card.w - 134.0, 18.0),
+            RectF::new(card.x + 12.0, card.y + 8.0, card.w - 132.0, 18.0),
             TextStyle::BodySemibold,
             if state.media_title.is_empty() && !state.media_playing {
                 TXT_SECONDARY
@@ -1793,9 +1765,9 @@ impl LiquidUiState {
         );
         p.text(
             artist_txt,
-            RectF::new(card.x + 14.0, card.y + 25.0, card.w - 134.0, 15.0),
+            RectF::new(card.x + 12.0, card.y + 25.0, card.w - 132.0, 15.0),
             TextStyle::CaptionMuted,
-            TXT_MUTED,
+            TXT_SECONDARY,
             AlignH::Left,
             true,
         );
@@ -1907,7 +1879,7 @@ impl LiquidUiState {
             &elapsed_str,
             RectF::new(card.x + 12.0, seek_r.y - 4.0, 34.0, 15.0),
             TextStyle::MicroCaps,
-            TXT_MUTED,
+            TXT_SECONDARY,
             AlignH::Left,
             false,
         );
@@ -1915,7 +1887,7 @@ impl LiquidUiState {
             &total_str,
             RectF::new(card.right() - 46.0, seek_r.y - 4.0, 34.0, 15.0),
             TextStyle::MicroCaps,
-            TXT_MUTED,
+            TXT_SECONDARY,
             AlignH::Right,
             false,
         );
@@ -1992,7 +1964,7 @@ impl LiquidUiState {
         };
         p.text(
             &vol_label,
-            RectF::new(card.x + 33.0, vol_hdr_y + 1.0, 140.0, 22.0),
+            RectF::new(card.x + 33.0, vol_hdr_y + 1.0, 192.0, 22.0),
             TextStyle::CardHeader,
             if enabled && !state.airpods_muted {
                 TXT_PRIMARY
@@ -2085,177 +2057,6 @@ impl LiquidUiState {
             p.fill_solid_round(track, 4.0, col(8, 10, 18, 0.40));
             p.stroke_solid_round(track, 4.0, col(255, 255, 255, 0.08), 0.8);
         }
-    }
-
-    // ========================================================================
-    // Tab 2: AirPlay Audio Output Switcher
-    // ========================================================================
-
-    fn render_audio_tab(
-        &self,
-        p: &D2DPainter,
-        state: &AirPodsState,
-        endpoints: &[AudioEndpointInfo],
-        phase: f32,
-    ) {
-        // 1. Dedicated AirPlay & Speakers Output Switcher (`14, 98, 340, 346` — up to 5 devices)
-        let card = RectF::new(14.0, 98.0, MAIN_W - 28.0, 346.0);
-        p.draw_liquid_card(card, 20.0, self.mouse, 0.0, None);
-
-        p.text(
-            "Audio Output",
-            RectF::new(28.0, 108.0, 190.0, 24.0),
-            TextStyle::CardHeader,
-            TXT_PRIMARY,
-            AlignH::Left,
-            false,
-        );
-
-        let btn_ref = Self::audio_refresh_rect();
-        let ref_hov = self
-            .mouse
-            .map(|(x, y)| btn_ref.contains(x, y))
-            .unwrap_or(false);
-        p.fill_solid_round(
-            btn_ref,
-            12.0,
-            col(255, 255, 255, if ref_hov { 0.18 } else { 0.08 }),
-        );
-        p.stroke_solid_round(
-            btn_ref,
-            12.0,
-            col(255, 255, 255, if ref_hov { 0.34 } else { 0.20 }),
-            0.9,
-        );
-        p.icon_refresh(
-            btn_ref.x + 14.0,
-            btn_ref.cy(),
-            5.2,
-            if ref_hov { IOS_CYAN } else { TXT_PRIMARY },
-        );
-        p.text(
-            "Refresh",
-            RectF::new(btn_ref.x + 22.0, btn_ref.y, btn_ref.w - 26.0, btn_ref.h),
-            TextStyle::CaptionMedium,
-            TXT_PRIMARY,
-            AlignH::Center,
-            false,
-        );
-
-        if endpoints.is_empty() {
-            p.text(
-                "No active audio playback devices detected.",
-                RectF::new(28.0, 250.0, card.w - 28.0, 28.0),
-                TextStyle::BodyRegular,
-                TXT_MUTED,
-                AlignH::Center,
-                false,
-            );
-        } else {
-            for (i, ep) in endpoints.iter().take(5).enumerate() {
-                let row = RectF::new(24.0, 144.0 + (i as f32) * 56.0, MAIN_W - 48.0, 48.0);
-                let hov = self.mouse.map(|(x, y)| row.contains(x, y)).unwrap_or(false);
-
-                let bg = if ep.is_default {
-                    col(10, 132, 255, 0.24)
-                } else if hov {
-                    col(255, 255, 255, 0.12)
-                } else {
-                    col(255, 255, 255, 0.05)
-                };
-                p.fill_solid_round(row, 14.0, bg);
-                p.stroke_solid_round(
-                    row,
-                    14.0,
-                    if ep.is_default {
-                        IOS_BLUE_LIGHT
-                    } else if hov {
-                        col(255, 255, 255, 0.28)
-                    } else {
-                        col(255, 255, 255, 0.13)
-                    },
-                    1.0,
-                );
-
-                // Device Icon Circle
-                let ic_x = row.x + 23.0;
-                let ic_y = row.cy();
-                if ep.is_default {
-                    p.fill_radial_glow(ic_x, ic_y, 18.0, 18.0, col(10, 132, 255, 0.28));
-                }
-                p.fill_circle(
-                    ic_x,
-                    ic_y,
-                    13.5,
-                    if ep.is_default {
-                        IOS_BLUE
-                    } else {
-                        col(255, 255, 255, 0.11)
-                    },
-                );
-                let is_pods = ep.name.to_lowercase().contains("airpods")
-                    || ep.name.to_lowercase().contains("beats");
-                if is_pods {
-                    p.icon_airpods(ic_x, ic_y, 12.5, TXT_PRIMARY);
-                } else {
-                    p.icon_speaker(ic_x, ic_y, 12.5, TXT_PRIMARY);
-                }
-
-                p.text(
-                    &ep.name,
-                    RectF::new(row.x + 44.0, row.y, row.w - 86.0, row.h),
-                    if ep.is_default {
-                        TextStyle::BodySemibold
-                    } else {
-                        TextStyle::BodyRegular
-                    },
-                    TXT_PRIMARY,
-                    AlignH::Left,
-                    true,
-                );
-
-                if ep.is_default {
-                    p.icon_equalizer(row.right() - 34.0, ic_y, 11.5, IOS_CYAN, phase, true);
-                    p.icon_check(row.right() - 15.0, ic_y, 6.2, IOS_CYAN);
-                }
-            }
-        }
-
-        // 2. Proximity Signal Card (`14, 454, 340, 70` — single dedicated home for BLE telemetry)
-        let tele = RectF::new(14.0, 454.0, MAIN_W - 28.0, 70.0);
-        p.draw_liquid_card(tele, 18.0, self.mouse, 0.0, None);
-        p.text(
-            "Proximity Signal",
-            RectF::new(tele.x + 14.0, tele.y + 14.0, 230.0, 18.0),
-            TextStyle::BodySemibold,
-            TXT_PRIMARY,
-            AlignH::Left,
-            false,
-        );
-        let sig_txt = if state.rssi > -100 {
-            format!("{} dBm  •  Passive BLE", state.rssi)
-        } else {
-            "Waiting for AirPods broadcast…".to_string()
-        };
-        p.text(
-            &sig_txt,
-            RectF::new(tele.x + 14.0, tele.y + 36.0, 265.0, 16.0),
-            TextStyle::CaptionMuted,
-            TXT_SECONDARY,
-            AlignH::Left,
-            false,
-        );
-        p.icon_signal_bars(
-            tele.right() - 18.0,
-            tele.cy(),
-            state.rssi,
-            if state.rssi > -100 {
-                IOS_GREEN
-            } else {
-                TXT_MUTED
-            },
-            col(255, 255, 255, 0.16),
-        );
     }
 
     #[allow(dead_code)]

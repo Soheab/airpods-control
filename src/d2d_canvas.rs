@@ -1783,6 +1783,20 @@ impl<'a> D2DPainter<'a> {
         self.line(cx + d, cy - d, cx - d, cy + d, c, 1.55);
     }
 
+    /// Power symbol: an open ring with a line through the gap.
+    pub fn icon_power(&self, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
+        const STEPS: usize = 18;
+        let at = |i: usize| {
+            let a = -FRAC_PI_2 + 0.75 + (TAU - 1.5) * i as f32 / STEPS as f32;
+            (cx + r * a.cos(), cy + 0.6 + r * a.sin())
+        };
+        for i in 0..STEPS {
+            let ((x0, y0), (x1, y1)) = (at(i), at(i + 1));
+            self.line(x0, y0, x1, y1, c, 1.45);
+        }
+        self.line(cx, cy - r - 0.6, cx, cy - 0.4, c, 1.45);
+    }
+
     pub fn icon_sparkle(&self, cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
         unsafe {
             let Ok(path) = self.engine.d2d_factory.CreatePathGeometry() else {

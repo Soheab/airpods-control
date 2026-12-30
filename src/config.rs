@@ -145,7 +145,7 @@ impl GlassStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum GlassQuality {
-    /// Lowest RAM/CPU/GPU: releases D3D11 entirely and uses OS Acrylic fallback.
+    /// Lightest: no refraction, uses the blur Windows provides.
     #[default]
     Eco,
     /// Full SDF bevel refraction & AA corners, captured only on show/move/change (0% idle).
@@ -238,7 +238,7 @@ pub struct AppConfig {
     /// User-controlled curved-edge refraction & chromatic dispersion (`0.0` = flat, `1.0` = thick lens).
     #[serde(default = "default_glass_distortion")]
     pub glass_distortion: f32,
-    /// Performance preset (`Eco` drops D3D11 for lowest RAM, `Balanced` smart-caches, `Ultra` live-updates).
+    /// Performance preset (`Eco` is lightest, `Balanced` updates when needed, `Ultra` updates live).
     #[serde(default)]
     pub glass_quality: GlassQuality,
 }

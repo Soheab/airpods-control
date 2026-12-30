@@ -100,6 +100,8 @@ const TIMER_UPDATE_PERIODIC: usize = 6;
 const UPDATE_PERIODIC_MS: u32 = 12 * 60 * 60 * 1000;
 const TIMER_ULTRA_BG: usize = 7;
 const TIMER_SNIP_WATCH: usize = 8;
+/// Repaints once the pointer has rested long enough for hover text.
+const TIMER_HOVER_TEXT: usize = 9;
 const SNIP_WATCH_INTERVAL_MS: u32 = 30;
 /// How long a single "AirPod removed" packet must go uncontradicted before it counts.
 const EAR_CONFIRM: Duration = Duration::from_millis(600);
@@ -2491,6 +2493,11 @@ unsafe extern "system" fn main_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_HOVER_TEXT => {
+            let _ = KillTimer(hwnd, TIMER_HOVER_TEXT);
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_SNIP_WATCH => {
             APP.with(|cell| {
                 if let Some(ref mut app) = cell
@@ -2672,6 +2679,10 @@ unsafe extern "system" fn main_wnd_proc(
                     let needs_anim =
                         app.ui
                             .on_mouse_move(mx, my, &app.state, &mut app.config, &mut actions);
+                    if needs_anim {
+                        let delay = ui::HOVER_TEXT_DELAY.as_millis() as u32 + 20;
+                        SetTimer(hwnd, TIMER_HOVER_TEXT, delay, None);
+                    }
                     if needs_anim || !actions.is_empty() {
                         app.ensure_anim_timer();
                         if app.ui.mouse_down {

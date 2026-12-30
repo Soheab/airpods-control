@@ -5,19 +5,9 @@
 //! doesn't have are never shown. The same row list drives drawing and hit-testing, and the
 //! list scrolls with the mouse wheel when it is taller than the window.
 
+use super::widgets::*;
 use super::*;
 use crate::protocol::control;
-
-/// Visible area of the tab (below the segmented tabs).
-const VIEW: RectF = RectF {
-    x: 14.0,
-    y: 98.0,
-    w: MAIN_W - 28.0,
-    h: MAIN_H - 98.0 - 12.0,
-};
-const PAD: f32 = 10.0;
-const ROW_X: f32 = 26.0;
-const ROW_W: f32 = MAIN_W - 52.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SwitchKind {
@@ -52,7 +42,7 @@ enum Row {
 impl Row {
     fn height(&self) -> f32 {
         match self {
-            Row::Header(_) => 28.0,
+            Row::Header(_) => 0.0,
             // Rough wrap estimate for 12pt text in the row width.
             Row::Text(t) => {
                 let per_line = (ROW_W / 6.1).max(1.0);
@@ -60,10 +50,9 @@ impl Row {
                 lines * 16.0 + 8.0
             }
             Row::NoiseModes(_) => 54.0,
-            Row::AdaptiveLevel(_) => 46.0,
-            Row::Cycle { .. } => 58.0,
-            Row::Switch { .. } => 44.0,
-            Row::Choice { .. } => 56.0,
+            Row::AdaptiveLevel(_) => SLIDER_ROW_H,
+            Row::Cycle { .. } | Row::Choice { .. } => SEGMENT_ROW_H,
+            Row::Switch { .. } => SWITCH_ROW_H,
         }
     }
 }
@@ -89,8 +78,7 @@ pub(super) fn anc_available(state: &AirPodsState) -> bool {
 
 /// Window height that fits the Controls tab, up to the tallest the window gets.
 pub(super) fn controls_window_height(state: &AirPodsState) -> f32 {
-    let (_, content_h) = layout(&rows(state), 0.0);
-    (VIEW.y + content_h + 12.0).min(MAIN_H)
+    (VIEW.y + layout(rows(state), 0.0).content_h + 10.0).min(MAIN_H)
 }
 
 fn rows(state: &AirPodsState) -> Vec<Row> {
@@ -235,21 +223,25 @@ fn rows(state: &AirPodsState) -> Vec<Row> {
         if !info.serial_number.is_empty() {
             line.push_str(&format!(" · Serial {}", info.serial_number));
         }
+        rows.push(Row::Header("Device"));
         rows.push(Row::Text(line));
     }
     rows
 }
 
-/// Rows with their top y on screen, for the current scroll offset.
-fn layout(rows: &[Row], scroll: f32) -> (Vec<(f32, &Row)>, f32) {
-    let mut y = VIEW.y + PAD - scroll;
-    let mut placed = Vec::with_capacity(rows.len());
+/// Places the rows; every header starts a new section.
+fn layout(rows: Vec<Row>, scroll: f32) -> Page<Row> {
+    let mut sections: Vec<(&'static str, Vec<Row>)> = Vec::new();
     for row in rows {
-        placed.push((y, row));
-        y += row.height();
+        match row {
+            Row::Header(title) => sections.push((title, Vec::new())),
+            row => match sections.last_mut() {
+                Some((_, items)) => items.push(row),
+                None => sections.push(("", vec![row])),
+            },
+        }
     }
-    let content_h = y + scroll - VIEW.y + PAD;
-    (placed, content_h)
+    Page::new(sections, Row::height, scroll)
 }
 
 fn cells(r: RectF, n: usize) -> impl Iterator<Item = RectF> {
@@ -257,20 +249,8 @@ fn cells(r: RectF, n: usize) -> impl Iterator<Item = RectF> {
     (0..n).map(move |i| RectF::new(r.x + i as f32 * w, r.y, w, r.h))
 }
 
-fn noise_strip(y: f32) -> RectF {
-    RectF::new(ROW_X, y + 4.0, ROW_W, 46.0)
-}
-
-fn adaptive_track(y: f32) -> RectF {
-    RectF::new(ROW_X + 4.0, y + 28.0, ROW_W - 8.0, 14.0)
-}
-
-fn chip_strip(y: f32) -> RectF {
-    RectF::new(ROW_X, y + 24.0, ROW_W, 28.0)
-}
-
-fn choice_strip(y: f32) -> RectF {
-    RectF::new(ROW_X, y + 22.0, ROW_W, 28.0)
+fn noise_strip(row: RectF) -> RectF {
+    RectF::new(row.x, row.y + 4.0, row.w, 46.0)
 }
 
 /// Adaptive level for a pointer x over the slider, in steps of 5 to limit bridge traffic.
@@ -281,81 +261,73 @@ fn adaptive_value(track: RectF, mx: f32) -> u8 {
 
 impl LiquidUiState {
     pub(super) fn render_controls_tab(&self, p: &D2DPainter, state: &AirPodsState) {
-        let rows = rows(state);
-        let (_, content_h) = layout(&rows, 0.0);
-        // The card is only as tall as its rows; the window shrinks to match.
-        let card = RectF {
-            h: content_h.min(VIEW.h),
-            ..VIEW
-        };
-        p.draw_liquid_card(card, 20.0, self.mouse, 0.0, None);
-
-        let max_scroll = (content_h - VIEW.h).max(0.0);
-        let scroll = self.controls_scroll.get().clamp(0.0, max_scroll);
+        let max = layout(rows(state), 0.0).max_scroll;
+        let scroll = self.controls_scroll.get().clamp(0.0, max);
         self.controls_scroll.set(scroll);
-        self.controls_max_scroll.set(max_scroll);
-
-        let (placed, _) = layout(&rows, scroll);
-        p.push_clip(VIEW.inset(2.0));
-        for (y, row) in placed {
-            let h = row.height();
-            if y + h < VIEW.y || y > VIEW.bottom() {
-                continue;
-            }
-            self.render_controls_row(p, state, row, y, h);
-        }
-        p.pop_clip();
-
-        // Scroll indicator
-        if max_scroll > 0.0 {
-            let track_h = VIEW.h - 24.0;
-            let thumb_h = (track_h * VIEW.h / (VIEW.h + max_scroll)).max(24.0);
-            let thumb_y = VIEW.y + 12.0 + (track_h - thumb_h) * (scroll / max_scroll);
-            p.fill_solid_round(
-                RectF::new(VIEW.right() - 6.0, thumb_y, 3.0, thumb_h),
-                1.5,
-                col(255, 255, 255, 0.28),
-            );
-        }
+        self.render_page(
+            p,
+            &layout(rows(state), scroll),
+            scroll,
+            |a, b| matches!((a, b), (Row::Switch { .. }, Row::Switch { .. })),
+            |row, r| self.render_controls_row(p, state, row, r),
+        );
     }
 
-    fn render_controls_row(&self, p: &D2DPainter, state: &AirPodsState, row: &Row, y: f32, h: f32) {
+    pub(super) fn controls_hover_text(
+        &self,
+        mx: f32,
+        my: f32,
+        state: &AirPodsState,
+    ) -> Option<(RectF, &'static str)> {
+        let (row, r) = layout(rows(state), self.controls_scroll.get()).at(mx, my)?;
+        let (area, modes) = match &row {
+            Row::NoiseModes(modes) => (noise_strip(r), modes),
+            Row::Cycle { modes, .. } => (segment_bar(r), modes),
+            _ => return None,
+        };
+        cells(area, modes.len())
+            .zip(modes)
+            .find(|(cell, _)| cell.contains(mx, my))
+            .map(|(cell, mode)| {
+                let text = match mode {
+                    ListeningMode::NoiseCancellation => "Active Noise Cancellation",
+                    ListeningMode::Adaptive => "Adapts to the noise around you",
+                    ListeningMode::Transparency => "Transparency, lets sound in",
+                    ListeningMode::Off => "No noise control",
+                };
+                (cell, text)
+            })
+    }
+
+    fn render_controls_row(&self, p: &D2DPainter, state: &AirPodsState, row: &Row, r: RectF) {
         match row {
-            Row::Header(title) => {
-                p.text(
-                    title,
-                    RectF::new(ROW_X, y + 6.0, ROW_W, 18.0),
-                    TextStyle::CardHeader,
-                    TXT_PRIMARY,
-                    AlignH::Left,
-                    false,
-                );
-            }
-            Row::Text(text) => {
-                p.text(
-                    text,
-                    RectF::new(ROW_X, y, ROW_W, h),
-                    TextStyle::BodyRegular,
-                    TXT_SECONDARY,
-                    AlignH::Left,
-                    false,
-                );
-            }
+            Row::Header(_) => {}
+            Row::Text(text) => p.text(
+                text,
+                r,
+                TextStyle::BodyRegular,
+                TXT_SECONDARY,
+                AlignH::Left,
+                false,
+            ),
             Row::NoiseModes(modes) => {
-                let strip = noise_strip(y);
-                p.fill_solid_round(strip, 13.0, col(8, 10, 18, 0.44));
-                for (cell, m) in cells(strip.inset(2.5), modes.len()).zip(modes) {
-                    let sel = state.listening_mode == *m;
-                    if sel {
-                        p.fill_solid_round(cell, 10.5, col(10, 132, 255, 0.85));
-                        p.stroke_solid_round(cell, 10.5, col(255, 255, 255, 0.32), 0.9);
-                    }
-                    let c = if sel { TXT_PRIMARY } else { TXT_SECONDARY };
-                    p.icon_listening_mode(*m, cell.cx(), cell.y + 14.0, 8.2, c);
+                let n = modes.len();
+                let active = modes.iter().position(|m| state.listening_mode == *m);
+                let inner = self.render_segment_track(
+                    p,
+                    noise_strip(r),
+                    n as f32,
+                    active.unwrap_or(0) as f32,
+                );
+                for (i, (cell, m)) in cells(inner, n).zip(modes).enumerate() {
+                    let on = active == Some(i);
+                    let c = if on { TXT_PRIMARY } else { TXT_SECONDARY };
+                    let icon = if on { IOS_CYAN } else { TXT_SECONDARY };
+                    p.icon_listening_mode(*m, cell.cx(), cell.y + 14.0, 8.2, icon);
                     p.text(
                         mode_label(*m),
-                        RectF::new(cell.x, cell.y + 24.0, cell.w, 16.0),
-                        if sel {
+                        RectF::new(cell.x, cell.y + 23.0, cell.w, 16.0),
+                        if on {
                             TextStyle::CaptionMedium
                         } else {
                             TextStyle::CaptionMuted
@@ -367,62 +339,35 @@ impl LiquidUiState {
                 }
             }
             Row::AdaptiveLevel(level) => {
-                p.text(
-                    "Adaptive Noise Level",
-                    RectF::new(ROW_X, y + 4.0, ROW_W - 60.0, 18.0),
-                    TextStyle::BodySemibold,
-                    TXT_PRIMARY,
-                    AlignH::Left,
-                    false,
-                );
                 let label = match level {
                     0..=20 => "More noise",
                     80..=100 => "Less noise",
                     _ => "Balanced",
                 };
-                p.text(
-                    label,
-                    RectF::new(MAIN_W - 26.0 - 90.0, y + 4.0, 90.0, 18.0),
-                    TextStyle::CaptionMedium,
-                    TXT_SECONDARY,
-                    AlignH::Right,
-                    false,
-                );
+                self.render_row_label(p, r, "Adaptive Noise Level", Some(label));
                 self.render_capsule_slider(
                     p,
-                    adaptive_track(y),
+                    slider_track(r),
                     *level as f32 / 100.0,
-                    col(10, 132, 255, 1.0),
+                    IOS_BLUE,
                     self.dragging_slider == Some(DragSlider::AdaptiveLevel),
                 );
             }
             Row::Cycle { modes, mask } => {
-                p.text(
-                    "Press and hold cycles between",
-                    RectF::new(ROW_X, y + 2.0, ROW_W, 18.0),
-                    TextStyle::BodySemibold,
-                    TXT_PRIMARY,
-                    AlignH::Left,
-                    false,
-                );
-                for (cell, m) in cells(chip_strip(y), modes.len()).zip(modes) {
+                // Several can be on at once, so these are separate buttons.
+                self.render_row_label(p, r, "Switch Between", None);
+                for (cell, m) in cells(segment_bar(r), modes.len()).zip(modes) {
                     let on = mask & m.cycle_bit() != 0;
                     self.render_small_pill(
                         p,
                         cell.inset(2.0),
                         mode_label(*m),
-                        on.then_some(col(10, 132, 255, 1.0)),
+                        on.then_some(IOS_BLUE),
                     );
                 }
             }
             Row::Switch { title, sub, on, .. } => {
-                self.render_ios_switch_row(
-                    p,
-                    RectF::new(ROW_X, y, ROW_W, h),
-                    title,
-                    sub,
-                    if *on { 1.0 } else { 0.0 },
-                );
+                self.render_ios_switch_row(p, r, title, sub, if *on { 1.0 } else { 0.0 });
             }
             Row::Choice {
                 title,
@@ -430,23 +375,8 @@ impl LiquidUiState {
                 value,
                 ..
             } => {
-                p.text(
-                    title,
-                    RectF::new(ROW_X, y + 2.0, ROW_W, 18.0),
-                    TextStyle::BodySemibold,
-                    TXT_PRIMARY,
-                    AlignH::Left,
-                    false,
-                );
-                for (i, cell) in cells(choice_strip(y), 3).enumerate() {
-                    let sel = *value as usize == i;
-                    self.render_small_pill(
-                        p,
-                        cell.inset(2.0),
-                        options[i],
-                        sel.then_some(col(10, 132, 255, 1.0)),
-                    );
-                }
+                let i = (*value as usize).min(options.len() - 1);
+                self.render_segments(p, r, title, options, i, i as f32);
             }
         }
     }
@@ -459,28 +389,20 @@ impl LiquidUiState {
         state: &AirPodsState,
         actions: &mut Vec<UiAction>,
     ) {
-        if !VIEW.contains(mx, my) {
-            return;
-        }
-        let rows = rows(state);
-        let (placed, _) = layout(&rows, self.controls_scroll.get());
-        let Some((y, row)) = placed
-            .into_iter()
-            .find(|(y, row)| my >= *y && my < *y + row.height())
-        else {
+        let Some((row, r)) = layout(rows(state), self.controls_scroll.get()).at(mx, my) else {
             return;
         };
 
-        match row {
+        match &row {
             Row::NoiseModes(modes) => {
-                for (cell, m) in cells(noise_strip(y), modes.len()).zip(modes) {
+                for (cell, m) in cells(noise_strip(r), modes.len()).zip(modes) {
                     if cell.contains(mx, my) {
                         actions.push(UiAction::SetListeningMode(*m));
                     }
                 }
             }
             Row::AdaptiveLevel(level) => {
-                let track = adaptive_track(y);
+                let track = slider_track(r);
                 if track.inset(-6.0).contains(mx, my) {
                     self.dragging_slider = Some(DragSlider::AdaptiveLevel);
                     self.adaptive_drag = Some((track, *level));
@@ -488,7 +410,7 @@ impl LiquidUiState {
                 }
             }
             Row::Cycle { modes, mask } => {
-                for (cell, m) in cells(chip_strip(y), modes.len()).zip(modes) {
+                for (cell, m) in cells(segment_bar(r), modes.len()).zip(modes) {
                     if cell.contains(mx, my) {
                         let next = mask ^ m.cycle_bit();
                         // Press and hold needs at least two modes to switch between.
@@ -511,8 +433,8 @@ impl LiquidUiState {
                 }
             },
             Row::Choice { id, value, .. } => {
-                for (i, cell) in cells(choice_strip(y), 3).enumerate() {
-                    if cell.contains(mx, my) && *value as usize != i {
+                if let Some(i) = segment_at(segment_bar(r), mx, my, 3) {
+                    if *value as usize != i {
                         actions.push(UiAction::SetAapControl(*id, [i as u8, 0, 0, 0]));
                     }
                 }
@@ -536,10 +458,9 @@ impl LiquidUiState {
     }
 
     /// Scrolls the Controls tab.
-    pub(super) fn scroll_controls(&mut self, notches: f32) {
-        let next = self.controls_scroll.get() - notches * 48.0;
-        self.controls_scroll
-            .set(next.clamp(0.0, self.controls_max_scroll.get()));
+    pub(super) fn scroll_controls(&mut self, notches: f32, state: &AirPodsState) {
+        let max = layout(rows(state), 0.0).max_scroll;
+        scroll_by(&self.controls_scroll, notches, max);
     }
 }
 
@@ -613,18 +534,25 @@ mod tests {
     }
 
     #[test]
-    fn layout_reports_content_height() {
+    fn every_header_starts_a_card() {
+        let switch = || Row::Switch {
+            kind: SwitchKind::Aap(1),
+            title: "",
+            sub: "",
+            on: false,
+        };
         let rows = vec![
             Row::Header("A"),
-            Row::Switch {
-                kind: SwitchKind::Aap(1),
-                title: "",
-                sub: "",
-                on: false,
-            },
+            switch(),
+            switch(),
+            Row::Header("B"),
+            switch(),
         ];
-        let (placed, h) = layout(&rows, 0.0);
-        assert_eq!(placed[1].0, VIEW.y + PAD + 28.0);
-        assert_eq!(h, PAD + 28.0 + 44.0 + PAD);
+        let page = layout(rows, 0.0);
+        assert_eq!(page.titles.len(), 2);
+        assert_eq!(page.cards.len(), 2);
+        assert_eq!(page.items.len(), 3);
+        assert!(page.cards[1].y > page.cards[0].bottom());
+        assert!(page.cards[1].contains(page.items[2].1.cx(), page.items[2].1.cy()));
     }
 }

@@ -1,27 +1,10 @@
 //! "Settings" tab: titled sections of rows that scroll with the mouse wheel.
-//!
-//! `layout` places every row once, and both drawing and hit-testing use its result, so a row's
-//! click area always matches what is on screen.
 
+use super::widgets::*;
 use super::*;
 
-/// Visible area of the tab (below the segmented tabs).
-const VIEW: RectF = RectF {
-    x: 14.0,
-    y: 97.0,
-    w: MAIN_W - 28.0,
-    h: MAIN_H - 97.0 - 10.0,
-};
-const ROW_X: f32 = 28.0;
-const ROW_W: f32 = MAIN_W - 56.0;
-const TITLE_H: f32 = 30.0;
-const CARD_PAD: f32 = 4.0;
-const SECTION_GAP: f32 = 6.0;
-/// Pixels scrolled per wheel notch.
-const WHEEL_STEP: f32 = 56.0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Toggle {
+pub(super) enum Toggle {
     LaunchAtLogin,
     KeepOnTop,
     HomeAnimations,
@@ -39,28 +22,40 @@ enum Item {
     Slider(DragSlider),
     Toggle(Toggle),
     Shortcut(KeybindSlot),
+    Signal,
     Updates,
-    Quit,
 }
 
-impl Item {
-    fn height(self) -> f32 {
+impl Toggle {
+    fn value(self, cfg: &mut AppConfig) -> &mut bool {
         match self {
-            Item::GlassStyle | Item::GlassQuality => 55.0,
-            Item::Slider(_) => 41.0,
-            Item::Toggle(_) => 41.0,
-            Item::Shortcut(_) => 36.0,
-            Item::Updates => 44.0,
-            Item::Quit => 36.0,
+            Toggle::LaunchAtLogin => &mut cfg.run_on_startup,
+            Toggle::KeepOnTop => &mut cfg.keep_on_top,
+            Toggle::HomeAnimations => &mut cfg.home_animations,
+            Toggle::AutoRoute => &mut cfg.auto_switch_audio_output,
+            Toggle::UnmuteOnStart => &mut cfg.auto_unmute_on_start,
+            Toggle::SinglePod => &mut cfg.single_airpod_mode,
+            Toggle::StayPaused => &mut cfg.stay_paused_if_manual,
+            Toggle::LowBattery => &mut cfg.low_battery_notifications,
         }
+    }
+
+    pub(super) fn flip(self, cfg: &mut AppConfig) {
+        let value = self.value(cfg);
+        *value = !*value;
     }
 }
 
-struct Layout {
-    titles: Vec<(&'static str, RectF)>,
-    cards: Vec<RectF>,
-    items: Vec<(Item, RectF)>,
-    max_scroll: f32,
+impl Item {
+    fn height(&self) -> f32 {
+        match self {
+            Item::GlassStyle | Item::GlassQuality => SEGMENT_ROW_H,
+            Item::Slider(_) => SLIDER_ROW_H,
+            Item::Toggle(_) => SWITCH_ROW_H,
+            Item::Shortcut(_) | Item::Signal => 36.0,
+            Item::Updates => 44.0,
+        }
+    }
 }
 
 fn sections(state: &AirPodsState) -> Vec<(&'static str, Vec<Item>)> {
@@ -89,8 +84,6 @@ fn sections(state: &AirPodsState) -> Vec<(&'static str, Vec<Item>)> {
             vec![
                 Item::Toggle(Toggle::LaunchAtLogin),
                 Item::Toggle(Toggle::KeepOnTop),
-                Item::Toggle(Toggle::AutoRoute),
-                Item::Toggle(Toggle::UnmuteOnStart),
             ],
         ),
         (
@@ -100,6 +93,7 @@ fn sections(state: &AirPodsState) -> Vec<(&'static str, Vec<Item>)> {
                 Item::Toggle(Toggle::StayPaused),
                 Item::Slider(DragSlider::RemoveToPauseDelay),
                 Item::Slider(DragSlider::MinRssi),
+                Item::Signal,
             ],
         ),
         (
@@ -111,52 +105,11 @@ fn sections(state: &AirPodsState) -> Vec<(&'static str, Vec<Item>)> {
         ),
         ("Shortcuts", shortcuts),
         ("About", vec![Item::Updates]),
-        ("", vec![Item::Quit]),
     ]
 }
 
-fn layout(state: &AirPodsState, scroll: f32) -> Layout {
-    let mut out = Layout {
-        titles: Vec::new(),
-        cards: Vec::new(),
-        items: Vec::new(),
-        max_scroll: 0.0,
-    };
-    let mut y = VIEW.y - scroll;
-    for (title, items) in sections(state) {
-        if items == [Item::Quit] {
-            let r = RectF::new(VIEW.x, y, VIEW.w, Item::Quit.height());
-            out.items.push((Item::Quit, r));
-            y = r.bottom() + SECTION_GAP;
-            continue;
-        }
-        out.titles
-            .push((title, RectF::new(VIEW.x + 4.0, y, VIEW.w - 8.0, TITLE_H)));
-        y += TITLE_H;
-        let top = y;
-        y += CARD_PAD;
-        for item in items {
-            out.items
-                .push((item, RectF::new(ROW_X, y, ROW_W, item.height())));
-            y += item.height();
-        }
-        y += CARD_PAD;
-        out.cards.push(RectF::new(VIEW.x, top, VIEW.w, y - top));
-        y += SECTION_GAP;
-    }
-    let content_h = y - SECTION_GAP + scroll - VIEW.y;
-    out.max_scroll = (content_h - VIEW.h).max(0.0);
-    out
-}
-
-/// Slider track inside its row.
-fn slider_track(row: RectF) -> RectF {
-    RectF::new(row.x, row.y + 22.0, row.w, 14.0)
-}
-
-/// Segmented bar inside its row.
-fn segment_bar(row: RectF) -> RectF {
-    RectF::new(row.x, row.y + 22.0, row.w, 28.0)
+fn layout(state: &AirPodsState, scroll: f32) -> Page<Item> {
+    Page::new(sections(state), Item::height, scroll)
 }
 
 fn keycap(row: RectF) -> RectF {
@@ -169,10 +122,6 @@ fn update_button(row: RectF) -> RectF {
 
 fn commit_link(row: RectF) -> RectF {
     RectF::new(row.x + 62.0, row.y + 4.0, 96.0, 18.0)
-}
-
-fn segment_index(bar: RectF, mx: f32, n: usize) -> usize {
-    (((mx - bar.x) / bar.w).clamp(0.0, 0.999) * n as f32) as usize
 }
 
 fn shortcut_text(slot: KeybindSlot, cfg: &AppConfig) -> (&'static str, Keybind) {
@@ -190,9 +139,11 @@ impl LiquidUiState {
     }
 
     pub(super) fn scroll_settings(&mut self, notches: f32, state: &AirPodsState) {
-        let max = layout(state, 0.0).max_scroll;
-        self.settings_scroll
-            .set((self.settings_scroll.get() - notches * WHEEL_STEP).clamp(0.0, max));
+        scroll_by(
+            &self.settings_scroll,
+            notches,
+            layout(state, 0.0).max_scroll,
+        );
     }
 
     pub(super) fn settings_on_left_down(
@@ -203,26 +154,26 @@ impl LiquidUiState {
         cfg: &mut AppConfig,
         actions: &mut Vec<UiAction>,
     ) {
-        if !VIEW.contains(mx, my) {
-            return;
-        }
-        let placed = layout(state, self.settings_scroll.get());
-        let Some((item, row)) = placed.items.into_iter().find(|(_, r)| r.contains(mx, my)) else {
+        let Some((item, row)) = layout(state, self.settings_scroll.get()).at(mx, my) else {
             return;
         };
         match item {
             Item::GlassStyle => {
-                let bar = segment_bar(row);
-                let next = GlassStyle::from_index(segment_index(bar, mx, 4));
-                if bar.contains(mx, my) && cfg.glass_style != next {
+                let Some(i) = segment_at(segment_bar(row), mx, my, 4) else {
+                    return;
+                };
+                let next = GlassStyle::from_index(i);
+                if cfg.glass_style != next {
                     cfg.glass_style = next;
                     actions.push(UiAction::SaveConfig);
                 }
             }
             Item::GlassQuality => {
-                let bar = segment_bar(row);
-                let next = GlassQuality::from_index(segment_index(bar, mx, 3));
-                if bar.contains(mx, my) && cfg.glass_quality != next {
+                let Some(i) = segment_at(segment_bar(row), mx, my, 3) else {
+                    return;
+                };
+                let next = GlassQuality::from_index(i);
+                if cfg.glass_quality != next {
                     cfg.glass_quality = next;
                     actions.push(UiAction::SaveConfig);
                 }
@@ -234,17 +185,7 @@ impl LiquidUiState {
                 }
             }
             Item::Toggle(toggle) => {
-                let value = match toggle {
-                    Toggle::LaunchAtLogin => &mut cfg.run_on_startup,
-                    Toggle::KeepOnTop => &mut cfg.keep_on_top,
-                    Toggle::HomeAnimations => &mut cfg.home_animations,
-                    Toggle::AutoRoute => &mut cfg.auto_switch_audio_output,
-                    Toggle::UnmuteOnStart => &mut cfg.auto_unmute_on_start,
-                    Toggle::SinglePod => &mut cfg.single_airpod_mode,
-                    Toggle::StayPaused => &mut cfg.stay_paused_if_manual,
-                    Toggle::LowBattery => &mut cfg.low_battery_notifications,
-                };
-                *value = !*value;
+                toggle.flip(cfg);
                 actions.push(UiAction::SaveConfig);
             }
             Item::Shortcut(slot) => {
@@ -265,7 +206,7 @@ impl LiquidUiState {
                     }
                 }
             }
-            Item::Quit => actions.push(UiAction::QuitApp),
+            Item::Signal => {}
         }
     }
 
@@ -275,65 +216,75 @@ impl LiquidUiState {
         state: &AirPodsState,
         cfg: &AppConfig,
     ) {
-        let max_scroll = layout(state, 0.0).max_scroll;
-        let scroll = self.settings_scroll.get().clamp(0.0, max_scroll);
+        let max = layout(state, 0.0).max_scroll;
+        let scroll = self.settings_scroll.get().clamp(0.0, max);
         self.settings_scroll.set(scroll);
-        let placed = layout(state, scroll);
-        let on_screen = |r: &RectF| r.bottom() > VIEW.y && r.y < VIEW.bottom();
+        // Hairlines between two switches or two shortcuts
+        let divided = |a: &Item, b: &Item| {
+            matches!(
+                (a, b),
+                (Item::Toggle(_), Item::Toggle(_)) | (Item::Shortcut(_), Item::Shortcut(_))
+            )
+        };
+        self.render_page(p, &layout(state, scroll), scroll, divided, |item, row| {
+            self.render_settings_item(p, state, cfg, *item, row)
+        });
+    }
 
-        p.push_clip(VIEW);
-        for (title, r) in placed.titles.iter().filter(|(_, r)| on_screen(r)) {
-            p.text(
-                title,
-                *r,
-                TextStyle::PopupTitle,
-                TXT_PRIMARY,
-                AlignH::Left,
-                false,
-            );
-        }
-        for card in placed.cards.iter().filter(|r| on_screen(r)) {
-            p.draw_liquid_card(*card, 18.0, self.mouse, 0.0, None);
-        }
-        for (i, (item, row)) in placed.items.iter().enumerate() {
-            if !on_screen(row) {
-                continue;
+    pub(super) fn settings_hover_text(
+        &self,
+        mx: f32,
+        my: f32,
+        state: &AirPodsState,
+    ) -> Option<(RectF, &'static str)> {
+        let (item, row) = layout(state, self.settings_scroll.get()).at(mx, my)?;
+        let within = |r: RectF, text| r.contains(mx, my).then_some((r, text));
+        match item {
+            Item::GlassQuality => {
+                let bar = segment_bar(row);
+                let i = segment_at(bar, mx, my, 3)?;
+                let w = bar.w / 3.0;
+                Some((
+                    RectF::new(bar.x + i as f32 * w, bar.y, w, bar.h),
+                    [
+                        "Windows blur, lightest on your PC",
+                        "Glass that updates when needed",
+                        "Live glass, uses the most power",
+                    ][i],
+                ))
             }
-            self.render_settings_item(p, cfg, *item, *row);
-            // Hairline between two switches or two shortcuts of the same card.
-            if let Some((next, next_row)) = placed.items.get(i + 1) {
-                let same_kind = matches!(
-                    (item, next),
-                    (Item::Toggle(_), Item::Toggle(_)) | (Item::Shortcut(_), Item::Shortcut(_))
-                );
-                if same_kind && (next_row.y - row.bottom()).abs() < 0.5 {
-                    p.line(
-                        row.x,
-                        row.bottom(),
-                        row.right(),
-                        row.bottom(),
-                        col(255, 255, 255, 0.07),
-                        1.0,
-                    );
-                }
+            Item::Slider(slider) => {
+                let text = match slider {
+                    DragSlider::RemoveToPauseDelay => "Wait this long before pausing",
+                    DragSlider::MinRssi => "Ignore AirPods with a weaker signal",
+                    DragSlider::GlassDistortion => "How much the edges bend the background",
+                    _ => return None,
+                };
+                Some((row, text))
             }
-        }
-        p.pop_clip();
-
-        // Scroll indicator, in the margin next to the cards
-        if max_scroll > 0.0 {
-            let track_h = VIEW.h - 24.0;
-            let thumb_h = (track_h * VIEW.h / (VIEW.h + max_scroll)).max(24.0);
-            let thumb_y = VIEW.y + 12.0 + (track_h - thumb_h) * (scroll / max_scroll);
-            p.fill_solid_round(
-                RectF::new(MAIN_W - 9.0, thumb_y, 3.0, thumb_h),
-                1.5,
-                col(255, 255, 255, 0.30),
-            );
+            Item::Shortcut(slot) => within(
+                keycap(row),
+                if self.listening_keybind == Some(slot) {
+                    "Esc cancels, Backspace clears"
+                } else {
+                    "Click to change"
+                },
+            ),
+            Item::Updates if crate::updater::BUILD_COMMIT.is_some() => {
+                within(commit_link(row), "Open this commit on GitHub")
+            }
+            _ => None,
         }
     }
 
-    fn render_settings_item(&self, p: &D2DPainter, cfg: &AppConfig, item: Item, row: RectF) {
+    fn render_settings_item(
+        &self,
+        p: &D2DPainter,
+        state: &AirPodsState,
+        cfg: &AppConfig,
+        item: Item,
+        row: RectF,
+    ) {
         match item {
             Item::GlassStyle => self.render_segments(
                 p,
@@ -355,137 +306,90 @@ impl LiquidUiState {
                 )
             }
             Item::Slider(slider) => self.render_settings_slider(p, cfg, slider, row),
-            Item::Toggle(toggle) => {
-                let (title, sub, pos) = match toggle {
-                    Toggle::LaunchAtLogin => (
-                        "Launch at Login",
-                        "Start quietly in the tray",
-                        self.sw_startup.pos,
-                    ),
-                    Toggle::KeepOnTop => (
-                        "Keep on Top",
-                        "Pin the window above other apps",
-                        self.sw_keep_on_top.pos,
-                    ),
-                    Toggle::HomeAnimations => (
-                        "Home Animations",
-                        "Move the waves and AirPods",
-                        self.sw_home_anim.pos,
-                    ),
-                    Toggle::AutoRoute => (
-                        "Auto-Route Audio",
-                        "Switch between speakers and AirPods",
-                        self.sw_autoroute.pos,
-                    ),
-                    Toggle::UnmuteOnStart => (
-                        "Unmute on Start",
-                        "Unmute the AirPods at launch",
-                        self.sw_unmute_start.pos,
-                    ),
-                    Toggle::SinglePod => (
-                        "Single AirPod Mode",
-                        "Only pause when both are out",
-                        self.sw_single_pod.pos,
-                    ),
-                    Toggle::StayPaused => (
-                        "Stay Paused if Manual",
-                        "Don't resume media you paused",
-                        self.sw_stay_paused.pos,
-                    ),
-                    Toggle::LowBattery => (
-                        "Low Battery Alerts",
-                        "Show a Windows notification",
-                        self.sw_lowbat.pos,
-                    ),
-                };
-                self.render_ios_switch_row(p, row, title, sub, pos);
-            }
+            Item::Toggle(toggle) => self.render_toggle(p, toggle, row),
             Item::Shortcut(slot) => self.render_shortcut(p, cfg, slot, row),
             Item::Updates => self.render_updates(p, row),
-            Item::Quit => {
-                let hov = self.hovers(row);
-                p.fill_solid_round(row, 16.0, col(255, 69, 58, if hov { 0.32 } else { 0.14 }));
-                p.stroke_solid_round(
-                    row.inset(0.5),
-                    15.5,
-                    col(255, 69, 58, if hov { 0.72 } else { 0.42 }),
-                    1.0,
-                );
-                p.text(
-                    "Quit PodsControl",
-                    row,
-                    TextStyle::BodySemibold,
-                    IOS_CORAL,
-                    AlignH::Center,
-                    false,
-                );
-            }
+            Item::Signal => self.render_signal(p, state, row),
         }
     }
 
-    fn hovers(&self, r: RectF) -> bool {
-        self.mouse
-            .is_some_and(|(x, y)| VIEW.contains(x, y) && r.contains(x, y))
+    pub(super) fn render_toggle(&self, p: &D2DPainter, toggle: Toggle, row: RectF) {
+        let (title, sub, pos) = match toggle {
+            Toggle::LaunchAtLogin => (
+                "Launch at Login",
+                "Start quietly in the tray",
+                self.sw_startup.pos,
+            ),
+            Toggle::KeepOnTop => (
+                "Keep on Top",
+                "Pin the window above other apps",
+                self.sw_keep_on_top.pos,
+            ),
+            Toggle::HomeAnimations => (
+                "Home Animations",
+                "Move the waves and AirPods",
+                self.sw_home_anim.pos,
+            ),
+            Toggle::AutoRoute => (
+                "Auto-Route Audio",
+                "Switch between speakers and AirPods",
+                self.sw_autoroute.pos,
+            ),
+            Toggle::UnmuteOnStart => (
+                "Unmute on Start",
+                "Unmute the AirPods at launch",
+                self.sw_unmute_start.pos,
+            ),
+            Toggle::SinglePod => (
+                "Single AirPod Mode",
+                "Only pause when both are out",
+                self.sw_single_pod.pos,
+            ),
+            Toggle::StayPaused => (
+                "Stay Paused if Manual",
+                "Don't resume media you paused",
+                self.sw_stay_paused.pos,
+            ),
+            Toggle::LowBattery => (
+                "Low Battery Alerts",
+                "Show a Windows notification",
+                self.sw_lowbat.pos,
+            ),
+        };
+        self.render_ios_switch_row(p, row, title, sub, pos);
     }
 
-    /// Row label on the left with an optional value on the right.
-    fn render_row_label(&self, p: &D2DPainter, row: RectF, label: &str, value: Option<&str>) {
+    /// Live signal strength, to compare with the minimum above it.
+    fn render_signal(&self, p: &D2DPainter, state: &AirPodsState, row: RectF) {
+        let heard = state.rssi > -100;
         p.text(
-            label,
-            RectF::new(row.x, row.y + 2.0, row.w - 80.0, 18.0),
+            "Current Signal",
+            RectF::new(row.x, row.y, 150.0, row.h),
             TextStyle::BodySemibold,
             TXT_PRIMARY,
             AlignH::Left,
             false,
         );
-        if let Some(value) = value {
-            p.text(
-                value,
-                RectF::new(row.right() - 80.0, row.y + 2.0, 80.0, 18.0),
-                TextStyle::CaptionMedium,
-                IOS_CYAN,
-                AlignH::Right,
-                false,
-            );
-        }
-    }
-
-    fn render_segments(
-        &self,
-        p: &D2DPainter,
-        row: RectF,
-        label: &str,
-        options: &[&str],
-        active: usize,
-        thumb_pos: f32,
-    ) {
-        self.render_row_label(p, row, label, None);
-        let bar = segment_bar(row);
-        p.fill_solid_round(bar, 14.0, col(117, 118, 122, 0.14));
-        p.stroke_solid_round(bar, 14.0, col(255, 255, 255, 0.16), 0.85);
-        let inner = bar.inset(2.5);
-        let w = inner.w / options.len() as f32;
-        let pos = thumb_pos.clamp(-0.08, options.len() as f32 - 0.92);
-        let thumb = RectF::new(inner.x + pos * w, inner.y, w, inner.h);
-        p.draw_liquid_lens(thumb, 11.5, 0.24, None);
-        for (i, option) in options.iter().enumerate() {
-            p.text(
-                option,
-                RectF::new(inner.x + i as f32 * w, inner.y, w, inner.h),
-                if i == active {
-                    TextStyle::CaptionMedium
-                } else {
-                    TextStyle::CaptionMuted
-                },
-                if i == active {
-                    TXT_PRIMARY
-                } else {
-                    TXT_SECONDARY
-                },
-                AlignH::Center,
-                false,
-            );
-        }
+        let value = if heard {
+            format!("{} dBm", state.rssi)
+        } else {
+            "No AirPods nearby".to_string()
+        };
+        p.text(
+            &value,
+            RectF::new(row.right() - 146.0, row.y, 120.0, row.h),
+            TextStyle::CaptionMedium,
+            if heard { IOS_CYAN } else { TXT_SECONDARY },
+            AlignH::Right,
+            false,
+        );
+        p.icon_signal_bars(
+            row.right(),
+            row.cy(),
+            state.rssi,
+            if heard { IOS_GREEN } else { TXT_MUTED },
+            col(255, 255, 255, 0.16),
+        );
     }
 
     fn render_settings_slider(
@@ -496,25 +400,22 @@ impl LiquidUiState {
         row: RectF,
     ) {
         let percent = |v: f32| format!("{}%", (v * 100.0).round() as i32);
-        let (label, value, norm, accent) = match slider {
+        let (label, value, norm) = match slider {
             DragSlider::GlassTransparency => (
                 "Transparency",
                 percent(cfg.glass_transparency),
                 cfg.glass_transparency,
-                IOS_CYAN,
             ),
-            DragSlider::GlassBlur => ("Blur", percent(cfg.glass_blur), cfg.glass_blur, IOS_BLUE),
+            DragSlider::GlassBlur => ("Blur", percent(cfg.glass_blur), cfg.glass_blur),
             DragSlider::GlassDistortion => (
                 "Edge Distortion",
                 percent(cfg.glass_distortion),
                 cfg.glass_distortion,
-                IOS_MINT,
             ),
             DragSlider::LowBattery => (
                 "Alert Below",
                 format!("{}%", cfg.low_battery_threshold),
                 (cfg.low_battery_threshold as f32 - 5.0) / 35.0,
-                IOS_BLUE,
             ),
             DragSlider::RemoveToPauseDelay => (
                 "Pause Delay",
@@ -524,13 +425,11 @@ impl LiquidUiState {
                     format!("{:.1}s", cfg.remove_to_pause_delay_ms as f32 / 1000.0)
                 },
                 cfg.remove_to_pause_delay_ms as f32 / 3000.0,
-                IOS_AMBER,
             ),
             DragSlider::MinRssi => (
                 "Minimum Signal",
                 format!("{} dBm", cfg.min_rssi_dbm),
                 (cfg.min_rssi_dbm as f32 + 95.0) / 50.0,
-                IOS_GREEN,
             ),
             // These sliders live on other tabs.
             DragSlider::OverviewVolume | DragSlider::MediaSeek | DragSlider::AdaptiveLevel => {
@@ -542,7 +441,7 @@ impl LiquidUiState {
             p,
             slider_track(row),
             norm,
-            accent,
+            IOS_BLUE,
             self.dragging_slider == Some(slider),
         );
     }
@@ -567,8 +466,8 @@ impl LiquidUiState {
         } else {
             (col(255, 255, 255, 0.08), col(255, 255, 255, 0.16))
         };
-        p.fill_solid_round(cap, 8.0, fill);
-        p.stroke_solid_round(cap, 8.0, stroke, 0.9);
+        p.fill_solid_round(cap, 13.0, fill);
+        p.stroke_solid_round(cap, 13.0, stroke, 0.9);
         let text = if listening {
             "Press keys…".to_string()
         } else {
@@ -637,7 +536,7 @@ impl LiquidUiState {
         let (btn_txt, accent) = match status {
             UpdateUiStatus::Checking => ("Checking", TXT_MUTED),
             UpdateUiStatus::Available(_) => ("Install", IOS_GREEN),
-            _ => ("Check Now", IOS_BLUE_LIGHT),
+            _ => ("Check Now", TXT_PRIMARY),
         };
         p.fill_solid_round(
             btn,
@@ -679,8 +578,8 @@ mod tests {
             assert!(pair[0].1.bottom() <= pair[1].1.y + 0.01);
         }
         let last = placed.items.last().unwrap();
-        assert_eq!(last.0, Item::Quit);
-        assert!((last.1.bottom() - VIEW.bottom()).abs() < 0.01);
+        assert_eq!(last.0, Item::Updates);
+        assert!(last.1.bottom() <= VIEW.bottom());
     }
 
     #[test]
