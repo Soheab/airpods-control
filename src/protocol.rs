@@ -291,9 +291,9 @@ pub fn parse_apple_ble_payload(data: &[u8]) -> Option<BleProximityReport> {
     };
 
     // Apple Proximity Pairing layout (after 0x004C Company ID):
-    // [0]=0x07, [1]=0x19, [2]=prefix(0x01/0x00), [3..=4]=Model ID, [5]=Status/Flip/InEar,
+    // [0]=0x07, [1]=0x19 (25 bytes follow), [2]=prefix(0x01/0x00), [3..=4]=Model ID, [5]=Status/Flip/InEar,
     // [6]=Pods Battery L/R, [7]=Charging Flags + Case Battery, [8]=Lid Open Counter
-    if payload.len() < 9 || payload[0] != PROXIMITY_PAIRING_TYPE {
+    if payload.len() < 9 || payload[0] != PROXIMITY_PAIRING_TYPE || payload[1] != 0x19 {
         return None;
     }
 

@@ -89,6 +89,8 @@ const UPDATE_MIN_CHECKING_MS: u32 = 800;
 /// PodsControl lives in the tray for days, so it re-checks for updates now and then.
 const TIMER_UPDATE_PERIODIC: usize = 6;
 const UPDATE_PERIODIC_MS: u32 = 12 * 60 * 60 * 1000;
+/// How long a single "AirPod removed" packet must go uncontradicted before it counts.
+const EAR_CONFIRM: Duration = Duration::from_millis(600);
 const FRAME_INTERVAL_MS: u32 = 16; // Silky 60fps DWM-synced physics, auto-killed to 0% CPU when settled!
 
 const HK_TOGGLE_UI: i32 = 101;
@@ -1121,16 +1123,27 @@ impl AppController {
             .unwrap_or(false);
 
         let stable_count = if is_decreasing {
+            let hits = match self.pending_in_ear {
+                Some((cand, count)) if cand == in_ear_count => count.saturating_add(1),
+                _ => 1,
+            };
+            self.pending_in_ear = Some((in_ear_count, hits));
             let delay = Duration::from_millis(self.config.remove_to_pause_delay_ms as u64);
             let since = *self.pending_pause_since.get_or_insert_with(Instant::now);
             let elapsed = since.elapsed();
-            if elapsed >= delay {
+            // One packet can be a glitch: act on a second matching one, or once nothing has
+            // contradicted the first for a moment (no further packet may ever arrive).
+            let wait = if hits >= 2 {
+                delay
+            } else {
+                delay.max(EAR_CONFIRM)
+            };
+            if elapsed >= wait {
                 self.pending_pause_since = None;
-                self.pending_in_ear = Some((in_ear_count, 2));
                 Some(in_ear_count)
             } else {
                 // Re-check when the delay ends, even if no further packet arrives.
-                let remaining = (delay - elapsed).as_millis().max(1) as u32;
+                let remaining = wait.saturating_sub(elapsed).as_millis().max(1) as u32;
                 unsafe {
                     SetTimer(self.main_hwnd, TIMER_EAR_PAUSE, remaining + 10, None);
                 }
@@ -1147,7 +1160,7 @@ impl AppController {
         };
 
         if let Some(prev_count) = self.prev_in_ear_count {
-            if self.config.auto_ear_detection {
+            if self.config.auto_ear_detection && self.state.connected_audio {
                 let should_pause = if self.config.single_airpod_mode {
                     confirmed_count == 0 && prev_count > 0
                 } else {

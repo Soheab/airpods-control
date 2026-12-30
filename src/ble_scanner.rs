@@ -80,7 +80,8 @@ impl SafeBleScanner {
                                     if let Ok(reader) = DataReader::FromBuffer(&buffer) {
                                         let len =
                                             reader.UnconsumedBufferLength().unwrap_or(0) as usize;
-                                        if (9..=64).contains(&len) {
+                                        // Authentic Apple Proximity Pairing (0x07 0x19) frames are 27 bytes
+                                        if (27..=31).contains(&len) {
                                             let mut bytes = vec![0u8; len];
                                             if reader.ReadBytes(&mut bytes).is_ok() {
                                                 if let Some(report) =
