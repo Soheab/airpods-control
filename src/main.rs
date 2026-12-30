@@ -10,6 +10,7 @@ mod aap_bridge;
 mod ble_scanner;
 mod config;
 mod d2d_canvas;
+mod icon_art;
 mod icon_gen;
 mod pod_tracker;
 mod protocol;
