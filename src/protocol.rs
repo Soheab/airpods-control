@@ -69,7 +69,6 @@ impl AirPodsModel {
         }
     }
 
-    #[allow(dead_code)]
     pub fn supports_anc(&self) -> bool {
         matches!(
             self,
@@ -185,6 +184,11 @@ pub struct AirPodsState {
     pub airpods_volume: f32,
     pub airpods_muted: bool,
     pub media_playing: bool,
+    pub media_title: String,
+    pub media_artist: String,
+    pub media_position_secs: f32,
+    pub media_duration_secs: f32,
+    pub media_can_seek: bool,
     /// Connected to optional user-space AAP bridge for ANC / Conversation Awareness.
     pub aap_bridge_connected: bool,
     /// Settings reported over the AAP bridge.
@@ -221,6 +225,11 @@ impl Default for AirPodsState {
             airpods_volume: 0.5,
             airpods_muted: false,
             media_playing: false,
+            media_title: String::new(),
+            media_artist: String::new(),
+            media_position_secs: 0.0,
+            media_duration_secs: 0.0,
+            media_can_seek: false,
             aap_bridge_connected: false,
             aap_settings: AapSettings::default(),
             device_info: None,

@@ -1,0 +1,42 @@
+{
+  "acrylic_alpha": 26,
+  "acrylic_r": 24,
+  "acrylic_g": 24,
+  "acrylic_b": 28,
+
+  "shell_top_alpha": 0.075,
+  "shell_mid_alpha": 0.045,
+  "shell_bot_alpha": 0.095,
+  "shell_hairline_alpha": 0.42,
+  "shell_rim_top_alpha": 0.52,
+  "shell_rim_mid_alpha": 0.16,
+  "shell_rim_bot_alpha": 0.32,
+  "shell_specular_alpha": 0.42,
+
+  "card_shadow_alpha": 0.14,
+  "card_top_alpha": 0.11,
+  "card_mid_alpha": 0.08,
+  "card_bot_alpha": 0.12,
+  "card_sheen_alpha": 0.11,
+  "card_hairline_alpha": 0.36,
+  "card_arc_top_alpha": 0.46,
+  "card_arc_bot_alpha": 0.18,
+  "card_rim_top_alpha": 0.50,
+  "card_rim_mid_alpha": 0.16,
+  "card_rim_bot_alpha": 0.32,
+
+  "bar_fill_alpha": 0.12,
+  "bar_hairline_alpha": 0.34,
+  "bar_rim_alpha": 0.22,
+  "lens_top_alpha": 0.24,
+  "lens_mid_alpha": 0.10,
+  "lens_bot_alpha": 0.16,
+  "lens_chroma_strength": 1.0,
+  "lens_arc_top_alpha": 0.58,
+  "lens_arc_bot_alpha": 0.28,
+
+  "btn_top_alpha": 0.15,
+  "btn_bot_alpha": 0.08,
+  "btn_rim_alpha": 0.38,
+  "btn_hairline_alpha": 0.34
+}

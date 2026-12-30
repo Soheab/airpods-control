@@ -5,6 +5,173 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keybind {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    #[serde(default)]
+    pub win: bool,
+    pub vk: u32,
+}
+
+impl Keybind {
+    pub const fn new(ctrl: bool, alt: bool, shift: bool, vk: u32) -> Self {
+        Self {
+            ctrl,
+            alt,
+            shift,
+            win: false,
+            vk,
+        }
+    }
+
+    pub fn is_bound(&self) -> bool {
+        self.vk != 0
+    }
+
+    pub fn label(&self) -> String {
+        if self.vk == 0 {
+            return "None".to_string();
+        }
+        let mut parts: Vec<String> = Vec::with_capacity(5);
+        if self.ctrl {
+            parts.push("Ctrl".to_string());
+        }
+        if self.alt {
+            parts.push("Alt".to_string());
+        }
+        if self.shift {
+            parts.push("Shift".to_string());
+        }
+        if self.win {
+            parts.push("Win".to_string());
+        }
+        let key_name = match self.vk {
+            0x30..=0x39 | 0x41..=0x5A => ((self.vk as u8) as char).to_string(),
+            0x70..=0x87 => format!("F{}", self.vk - 0x6F),
+            0x20 => "Space".to_string(),
+            0x25 => "Left".to_string(),
+            0x26 => "Up".to_string(),
+            0x27 => "Right".to_string(),
+            0x28 => "Down".to_string(),
+            0x2D => "Ins".to_string(),
+            0x2E => "Del".to_string(),
+            0x24 => "Home".to_string(),
+            0x23 => "End".to_string(),
+            0x21 => "PgUp".to_string(),
+            0x22 => "PgDn".to_string(),
+            0xBB => "=".to_string(),
+            0xBD => "-".to_string(),
+            0xDB => "[".to_string(),
+            0xDD => "]".to_string(),
+            0xBA => ";".to_string(),
+            0xDE => "'".to_string(),
+            0xBC => ",".to_string(),
+            0xBE => ".".to_string(),
+            0xBF => "/".to_string(),
+            0xC0 => "`".to_string(),
+            _ => format!("0x{:02X}", self.vk),
+        };
+        parts.push(key_name);
+        parts.join("+")
+    }
+}
+
+fn default_hk_toggle() -> Keybind {
+    Keybind::new(true, true, false, 0x41) // Ctrl+Alt+A
+}
+
+fn default_hk_connect() -> Keybind {
+    Keybind::new(true, true, false, 0x43) // Ctrl+Alt+C
+}
+
+fn default_hk_anc() -> Keybind {
+    Keybind::new(true, true, false, 0x4E) // Ctrl+Alt+N
+}
+
+fn default_glass_transparency() -> f32 {
+    0.90
+}
+
+fn default_glass_blur() -> f32 {
+    0.55
+}
+
+fn default_glass_distortion() -> f32 {
+    0.72
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassStyle {
+    #[default]
+    Clear,
+    Frosted,
+    Tinted,
+    /// Native Windows 11 Fluent Acrylic (hardware DWM blur, 8px native rounded corners & shadow, subtle noise grain).
+    Acrylic,
+}
+
+impl GlassStyle {
+    pub fn as_index(self) -> usize {
+        match self {
+            GlassStyle::Clear => 0,
+            GlassStyle::Frosted => 1,
+            GlassStyle::Tinted => 2,
+            GlassStyle::Acrylic => 3,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            0 => GlassStyle::Clear,
+            1 => GlassStyle::Frosted,
+            2 => GlassStyle::Tinted,
+            _ => GlassStyle::Acrylic,
+        }
+    }
+
+    pub fn is_win11_acrylic(self) -> bool {
+        matches!(self, GlassStyle::Acrylic)
+    }
+}
+
+/// Performance/fidelity preset for the Liquid Glass compositor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassQuality {
+    /// Lowest RAM/CPU/GPU: releases D3D11 entirely and uses OS Acrylic fallback.
+    #[default]
+    Eco,
+    /// Full SDF bevel refraction & AA corners, captured only on show/move/change (0% idle).
+    Balanced,
+    /// Full SDF bevel refraction plus live background updates while open.
+    Ultra,
+}
+
+impl GlassQuality {
+    pub fn as_index(self) -> usize {
+        match self {
+            GlassQuality::Eco => 0,
+            GlassQuality::Balanced => 1,
+            GlassQuality::Ultra => 2,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            0 => GlassQuality::Eco,
+            1 => GlassQuality::Balanced,
+            _ => GlassQuality::Ultra,
+        }
+    }
+}
+
 /// Missing fields (for example in a config written by an older version) take their value from
 /// `AppConfig::default()` instead of making the whole file fail to load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,6 +192,9 @@ pub struct AppConfig {
     /// Show Windows toast notification when either AirPod drops at or below `low_battery_threshold`.
     pub low_battery_notifications: bool,
     pub low_battery_threshold: u8,
+    /// Automatically unmute the active AirPods/PC audio endpoint on launch (enabled by default; opt out in Settings).
+    #[serde(default = "default_true")]
+    pub auto_unmute_on_start: bool,
     /// Automatically switch default Windows audio output to AirPods when connected.
     pub auto_switch_audio_output: bool,
     /// Automatically dip Windows system volume when Conversation Awareness detects speech (via AAP bridge).
@@ -35,14 +205,42 @@ pub struct AppConfig {
     pub preferred_device_name: String,
     /// Optional COM port for user-space ESP32 / USB-Serial AAP bridge (e.g., `"COM4"`, or empty for auto-detect).
     pub aap_serial_port: String,
-    /// Enable global keyboard shortcuts (`Ctrl+Alt+A` toggle UI, `Ctrl+Alt+C` connect/audio switch, `Ctrl+Alt+N` cycle ANC).
+    /// Enable global keyboard shortcuts.
     pub enable_global_hotkeys: bool,
+    /// Customizable global shortcut to toggle the main UI.
+    #[serde(default = "default_hk_toggle")]
+    pub hotkey_toggle_ui: Keybind,
+    /// Customizable global shortcut to connect / switch AirPods audio output.
+    #[serde(default = "default_hk_connect")]
+    pub hotkey_connect_audio: Keybind,
+    /// Customizable global shortcut to cycle ANC / Transparency / Adaptive.
+    #[serde(default = "default_hk_anc")]
+    pub hotkey_cycle_anc: Keybind,
     /// Start automatically when logging into Windows.
     pub run_on_startup: bool,
+    /// Keep the main window above other apps. Off by default.
+    pub keep_on_top: bool,
+    /// Moving waves, floating AirPods and gauge animations on the AirPods tab.
+    pub home_animations: bool,
     /// AirPods settings changed in PodsControl (AAP control id -> value). They are sent again
     /// every time the AAP bridge connects, because Apple devices overwrite some of them
     /// (press-and-hold in particular) when the AirPods connect to them.
     pub aap_overrides: std::collections::BTreeMap<u8, [u8; 4]>,
+    /// Liquid Glass visual preset (`Clear`, `Frosted`, or `Tinted`).
+    #[serde(default)]
+    pub glass_style: GlassStyle,
+    /// User-controlled glass transparency (`0.0` = rich opaque-ish glass, `1.0` = pure plain glass).
+    #[serde(default = "default_glass_transparency")]
+    pub glass_transparency: f32,
+    /// User-controlled frost blur amount (`0.0` = razor clear, `1.0` = heavy smooth blur).
+    #[serde(default = "default_glass_blur")]
+    pub glass_blur: f32,
+    /// User-controlled curved-edge refraction & chromatic dispersion (`0.0` = flat, `1.0` = thick lens).
+    #[serde(default = "default_glass_distortion")]
+    pub glass_distortion: f32,
+    /// Performance preset (`Eco` drops D3D11 for lowest RAM, `Balanced` smart-caches, `Ultra` live-updates).
+    #[serde(default)]
+    pub glass_quality: GlassQuality,
 }
 
 impl Default for AppConfig {
@@ -56,14 +254,25 @@ impl Default for AppConfig {
             popup_duration_secs: 5.5,
             low_battery_notifications: true,
             low_battery_threshold: 20,
+            auto_unmute_on_start: true,
             auto_switch_audio_output: true,
             conversation_volume_ducking: true,
             min_rssi_dbm: -75,
             preferred_device_name: String::from("AirPods"),
             aap_serial_port: String::new(),
             enable_global_hotkeys: true,
+            hotkey_toggle_ui: default_hk_toggle(),
+            hotkey_connect_audio: default_hk_connect(),
+            hotkey_cycle_anc: default_hk_anc(),
             run_on_startup: false,
+            keep_on_top: false,
+            home_animations: true,
             aap_overrides: std::collections::BTreeMap::new(),
+            glass_style: GlassStyle::Clear,
+            glass_transparency: 0.90,
+            glass_blur: 0.55,
+            glass_distortion: 0.72,
+            glass_quality: GlassQuality::Eco,
         }
     }
 }

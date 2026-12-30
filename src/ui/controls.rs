@@ -82,6 +82,11 @@ pub(super) fn controls_available(state: &AirPodsState) -> bool {
     !rows(state).is_empty()
 }
 
+/// Whether noise control can be used right now: it needs the bridge and a model that has it.
+pub(super) fn anc_available(state: &AirPodsState) -> bool {
+    state.aap_bridge_connected && state.model.supports_anc()
+}
+
 /// Window height that fits the Controls tab, up to the tallest the window gets.
 pub(super) fn controls_window_height(state: &AirPodsState) -> f32 {
     let (_, content_h) = layout(&rows(state), 0.0);
@@ -105,7 +110,16 @@ fn rows(state: &AirPodsState) -> Vec<Row> {
 
     if model.supports_anc() {
         rows.push(Row::Header("Noise Control"));
-        rows.push(Row::NoiseModes(modes.clone()));
+        // Off can be disabled on the AirPods; only show it then if it is the current mode.
+        let off_hidden = s.flag(control::ALLOW_OFF_MODE) == Some(false)
+            && state.listening_mode != ListeningMode::Off;
+        rows.push(Row::NoiseModes(
+            modes
+                .iter()
+                .copied()
+                .filter(|m| !(off_hidden && *m == ListeningMode::Off))
+                .collect(),
+        ));
         if model.supports_adaptive_and_conversation() {
             if let Some(level) = s.value(control::ADAPTIVE_NOISE_LEVEL) {
                 rows.push(Row::AdaptiveLevel(level.min(100)));
@@ -379,6 +393,7 @@ impl LiquidUiState {
                     adaptive_track(y),
                     *level as f32 / 100.0,
                     col(10, 132, 255, 1.0),
+                    self.dragging_slider == Some(DragSlider::AdaptiveLevel),
                 );
             }
             Row::Cycle { modes, mask } => {
@@ -520,16 +535,11 @@ impl LiquidUiState {
         }
     }
 
-    /// Scrolls the Controls tab. Returns true when the view moved.
-    pub fn on_mouse_wheel(&mut self, delta: i16) -> bool {
-        if self.active_tab != ActiveTab::Controls {
-            return false;
-        }
-        let before = self.controls_scroll.get();
-        let after =
-            (before - delta as f32 / 120.0 * 48.0).clamp(0.0, self.controls_max_scroll.get());
-        self.controls_scroll.set(after);
-        after != before
+    /// Scrolls the Controls tab.
+    pub(super) fn scroll_controls(&mut self, notches: f32) {
+        let next = self.controls_scroll.get() - notches * 48.0;
+        self.controls_scroll
+            .set(next.clamp(0.0, self.controls_max_scroll.get()));
     }
 }
 
@@ -572,6 +582,34 @@ mod tests {
             .collect();
         assert_eq!(switches, ["Conversation Awareness", "Volume Swipe"]);
         assert!(!rows.iter().any(|r| matches!(r, Row::Cycle { .. })));
+    }
+
+    #[test]
+    fn noise_control_only_when_possible() {
+        let mut state = AirPodsState {
+            model: crate::protocol::AirPodsModel::AirPodsPro2UsbC,
+            ..Default::default()
+        };
+        assert!(!anc_available(&state));
+        state.aap_bridge_connected = true;
+        assert!(anc_available(&state));
+
+        let has_off = |state: &AirPodsState| {
+            rows(state)
+                .iter()
+                .any(|r| matches!(r, Row::NoiseModes(m) if m.contains(&ListeningMode::Off)))
+        };
+        assert!(has_off(&state));
+        state
+            .aap_settings
+            .apply(control::ALLOW_OFF_MODE, [control::OFF, 0, 0, 0]);
+        assert!(!has_off(&state));
+        state.listening_mode = ListeningMode::Off;
+        assert!(has_off(&state));
+
+        state.model = crate::protocol::AirPodsModel::AirPods3;
+        assert!(!anc_available(&state));
+        assert!(!rows(&state).iter().any(|r| matches!(r, Row::NoiseModes(_))));
     }
 
     #[test]

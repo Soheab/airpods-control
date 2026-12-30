@@ -5,6 +5,12 @@ edition = "2021"
 description = "Native Windows companion app for AirPods: battery, ear detection, and audio controls"
 authors = ["Soheab"]
 license = "MIT"
+# Only the app is built; private tools in the git-ignored `src/bin/` are not picked up.
+autobins = false
+
+[[bin]]
+name = "airpods-control"
+path = "src/main.rs"
 
 [dependencies]
 # Official Safe User-Space Windows APIs + Hardware-Accelerated Direct2D & DirectWrite

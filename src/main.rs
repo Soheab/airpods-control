@@ -10,6 +10,8 @@ mod aap_bridge;
 mod ble_scanner;
 mod config;
 mod d2d_canvas;
+mod glass_shader;
+mod glass_theme;
 mod icon_art;
 mod icon_gen;
 mod pod_tracker;
@@ -21,25 +23,28 @@ mod win_integration;
 use aap_bridge::{AapSerialBridge, BridgeStatus};
 use ble_scanner::{BleAdvertisementUpdate, SafeBleScanner};
 use config::AppConfig;
-use d2d_canvas::{D2DEngine, D2DPainter, RectF};
-use icon_gen::{create_taskbar_hicon, create_tray_hicon};
+use d2d_canvas::{D2DEngine, D2DGlassSurface, D2DPainter, RectF};
+use glass_shader::{GlassShaderParams, LiquidGlassFx};
+use icon_gen::{create_media_thumb_hicon, create_taskbar_hicon, create_tray_hicon, MediaIcon};
 use protocol::{AapEvent, AirPodsState};
 use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 use ui::{LiquidUiState, UiAction, MAIN_H, MAIN_W, POPUP_H, POPUP_W};
 use win_integration::{
-    apply_fluent_mica_window_style, connect_and_switch_to_airpods, get_airpods_volume_and_mute,
-    get_master_volume, is_media_playing, list_audio_render_endpoints, pause_media_if_playing,
-    query_paired_airpods, resume_media_if_paused, send_toast, set_airpods_mute, set_airpods_volume,
+    connect_and_switch_to_airpods, get_airpods_volume_and_mute, get_master_volume,
+    get_media_session_snapshot, is_media_playing, list_audio_render_endpoints, media_next_track,
+    media_previous_track, media_seek_fraction, pause_media_if_playing, query_paired_airpods,
+    resume_media_if_paused, send_toast, set_airpods_mute, set_airpods_volume,
     set_default_audio_endpoint, set_master_volume, switch_to_non_airpods_output,
     toggle_media_play_pause, trim_process_working_set, AudioEndpointInfo,
 };
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, InvalidateRect, ScreenToClient, PAINTSTRUCT,
+};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -47,25 +52,29 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, MOD_ALT,
-    MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT,
+    GetAsyncKeyState, GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent,
+    UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+    TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    VK_SNAPSHOT,
 };
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW,
+    ITaskbarList3, ShellExecuteW, Shell_NotifyIconW, TaskbarList, NIF_ICON, NIF_MESSAGE, NIF_TIP,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, THBF_ENABLED, THBN_CLICKED, THB_FLAGS,
+    THB_ICON, THB_TOOLTIP, THUMBBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMenu,
     KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, HICON, HTCAPTION, ICON_BIG, ICON_SMALL,
-    IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, HICON, HTCAPTION, HWND_NOTOPMOST,
+    HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON,
+    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 10;
@@ -89,9 +98,16 @@ const UPDATE_MIN_CHECKING_MS: u32 = 800;
 /// PodsControl lives in the tray for days, so it re-checks for updates now and then.
 const TIMER_UPDATE_PERIODIC: usize = 6;
 const UPDATE_PERIODIC_MS: u32 = 12 * 60 * 60 * 1000;
+const TIMER_ULTRA_BG: usize = 7;
+const TIMER_SNIP_WATCH: usize = 8;
+const SNIP_WATCH_INTERVAL_MS: u32 = 30;
 /// How long a single "AirPod removed" packet must go uncontradicted before it counts.
 const EAR_CONFIRM: Duration = Duration::from_millis(600);
-const FRAME_INTERVAL_MS: u32 = 16; // Silky 60fps DWM-synced physics, auto-killed to 0% CPU when settled!
+/// How long the windows stay visible to screenshots after the last sign of a snip.
+const SNIP_HOLD: Duration = Duration::from_secs(3);
+// 10ms hits every 15.625ms Windows kernel tick (true ~64fps instead of quantizing 16ms -> 31.25ms = 32fps!)
+const FRAME_INTERVAL_MS: u32 = 10;
+const ULTRA_BG_INTERVAL_MS: u32 = 120; // Smooth ~8fps live background refraction without starving the UI thread
 
 const HK_TOGGLE_UI: i32 = 101;
 const HK_CONNECT_AUDIO: i32 = 102;
@@ -104,6 +120,8 @@ const MENU_QUIT: usize = 2004;
 const MENU_PLAY_PAUSE: usize = 2005;
 const MENU_MUTE: usize = 2006;
 const MENU_UPDATE: usize = 2007;
+const MENU_PREV_TRACK: usize = 2008;
+const MENU_NEXT_TRACK: usize = 2009;
 
 // Taskbar System Menu IDs (must be < 0xF000 and aligned to 0x10 for WM_SYSCOMMAND)
 const SYSMENU_PLAY_PAUSE: usize = 0x2010;
@@ -112,6 +130,9 @@ const SYSMENU_CONNECT: usize = 0x2030;
 
 /// Message id Explorer broadcasts when the taskbar is (re)created, e.g. after Explorer restarts.
 static TASKBAR_CREATED_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const THB_PREV: u32 = 0x3001;
+const THB_PLAY_PAUSE: u32 = 0x3002;
+const THB_NEXT: u32 = 0x3003;
 
 thread_local! {
     static APP: RefCell<Option<AppController>> = const { RefCell::new(None) };
@@ -162,12 +183,17 @@ fn main() {
     }
 
     let mut controller = AppController::new(d2d, main_hwnd, popup_hwnd);
+    controller.apply_glass_appearance();
     controller.init_tray_and_hotkeys();
     controller.refresh_audio_and_paired_status(false);
     win_integration::register_notification_identity();
     controller.check_for_updates(false);
     unsafe {
         SetTimer(main_hwnd, TIMER_UPDATE_PERIODIC, UPDATE_PERIODIC_MS, None);
+    }
+    if controller.config.auto_unmute_on_start && controller.state.airpods_muted {
+        set_airpods_mute(&controller.config.preferred_device_name, false);
+        controller.state.airpods_muted = false;
     }
 
     if !start_minimized {
@@ -230,7 +256,7 @@ unsafe fn create_app_windows() -> windows::core::Result<(HWND, HWND)> {
     let pop_px_h = (POPUP_H * scale).round() as i32;
 
     let main_hwnd = CreateWindowExW(
-        WINDOW_EX_STYLE(0),
+        WS_EX_LAYERED,
         main_class_name,
         w!("PodsControl"),
         WS_POPUP,
@@ -243,7 +269,6 @@ unsafe fn create_app_windows() -> windows::core::Result<(HWND, HWND)> {
         hinstance,
         None,
     )?;
-    apply_fluent_mica_window_style(main_hwnd.0 as isize, true);
 
     // Add quick playback/audio controls to the Taskbar button's right-click System Menu too
     let sys_menu = GetSystemMenu(main_hwnd, false);
@@ -270,7 +295,7 @@ unsafe fn create_app_windows() -> windows::core::Result<(HWND, HWND)> {
     }
 
     let popup_hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         popup_class_name,
         w!("AirPods Continuity"),
         WS_POPUP,
@@ -283,7 +308,6 @@ unsafe fn create_app_windows() -> windows::core::Result<(HWND, HWND)> {
         hinstance,
         None,
     )?;
-    apply_fluent_mica_window_style(popup_hwnd.0 as isize, true);
 
     Ok((main_hwnd, popup_hwnd))
 }
@@ -296,10 +320,17 @@ struct AppController {
     d2d: D2DEngine,
     main_hwnd: HWND,
     popup_hwnd: HWND,
-    main_rt: Option<ID2D1HwndRenderTarget>,
+    main_rt: Option<D2DGlassSurface>,
     /// Current height of the main window in DIPs; it follows the shown tab.
     main_h: f32,
-    popup_rt: Option<ID2D1HwndRenderTarget>,
+    popup_rt: Option<D2DGlassSurface>,
+    main_fx: Option<LiquidGlassFx>,
+    popup_fx: Option<LiquidGlassFx>,
+    backdrop_dirty: bool,
+    popup_backdrop_dirty: bool,
+    ultra_pending_paint: bool,
+    /// While set, a screenshot is in progress and our windows must show up in it.
+    snip_hold_until: Option<Instant>,
 
     main_visible: bool,
     timer_armed: bool,
@@ -345,6 +376,14 @@ struct AppController {
     saved_pre_duck_volume: Option<f32>,
 
     // Tray & Taskbar Icon Lifecycle
+    taskbar_list: Option<ITaskbarList3>,
+    taskbar_btn_created_msg: u32,
+    thb_prev_icon: Option<HICON>,
+    thb_play_icon: Option<HICON>,
+    thb_pause_icon: Option<HICON>,
+    thb_next_icon: Option<HICON>,
+    thb_added: bool,
+    thb_last_playing: Option<bool>,
     current_hicon: Option<HICON>,
     current_taskbar_hicon: Option<HICON>,
     last_tray_sig: (Option<u8>, bool, bool),
@@ -406,6 +445,12 @@ impl AppController {
             main_rt: None,
             main_h: MAIN_H,
             popup_rt: None,
+            main_fx: None,
+            popup_fx: None,
+            backdrop_dirty: true,
+            popup_backdrop_dirty: true,
+            ultra_pending_paint: false,
+            snip_hold_until: None,
             main_visible: false,
             timer_armed: false,
             tracking_mouse_main: false,
@@ -442,6 +487,251 @@ impl AppController {
             current_hicon: None,
             current_taskbar_hicon: None,
             last_tray_sig: (Some(255), false, false),
+            taskbar_list: unsafe {
+                windows::Win32::System::Com::CoCreateInstance(
+                    &TaskbarList,
+                    None,
+                    windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+                )
+                .ok()
+            },
+            taskbar_btn_created_msg: unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) },
+            thb_prev_icon: create_media_thumb_hicon(MediaIcon::Prev),
+            thb_play_icon: create_media_thumb_hicon(MediaIcon::Play),
+            thb_pause_icon: create_media_thumb_hicon(MediaIcon::Pause),
+            thb_next_icon: create_media_thumb_hicon(MediaIcon::Next),
+            thb_added: false,
+            thb_last_playing: None,
+        }
+    }
+
+    fn build_shader_params(&self, w: u32, h: u32, hwnd: HWND) -> GlassShaderParams {
+        let dpi = unsafe { GetDpiForWindow(hwnd).max(96) as f32 };
+        let scale = dpi / 96.0;
+        let th = glass_theme::current();
+        let tr = self.config.glass_transparency.clamp(0.0, 1.0);
+        let bl = self.config.glass_blur.clamp(0.0, 1.0);
+        let ds = self.config.glass_distortion.clamp(0.0, 1.0);
+
+        let (base_tint_max, sat) = match self.config.glass_style {
+            config::GlassStyle::Clear => (0.14, 1.42),
+            config::GlassStyle::Frosted => (0.34, 1.32),
+            config::GlassStyle::Tinted | config::GlassStyle::Acrylic => (0.50, 1.22),
+        };
+        // At tr = 1.0, tint approaches 0.0 (literally a plain crystal sheet of glass!)
+        let tint_alpha = (base_tint_max * (1.0 - tr * 0.94)).clamp(0.0, 0.65);
+
+        GlassShaderParams {
+            size: [w as f32, h as f32],
+            radius: 24.0 * scale,
+            // Thick sculpted glass slab bevel along the outer edge
+            bevel: (18.0 + ds * 24.0) * scale,
+            // Independently adjustable blur from razor clear (0px) to creamy thick frost (24px)
+            blur_px: (bl * 24.0) * scale,
+            // Real Snell-style edge bending displacement (0px .. 28px)
+            refract_px: (ds * 28.0) * scale,
+            // RGB chromatic dispersion along the curved bevel (0px .. 5.5px)
+            chroma_px: (ds * 5.5) * scale,
+            tint_alpha,
+            tint_color: [
+                th.acrylic_r as f32 / 255.0,
+                th.acrylic_g as f32 / 255.0,
+                th.acrylic_b as f32 / 255.0,
+            ],
+            saturation: sat,
+            rim_boost: 1.05 + tr * 0.45,
+            dpi_scale: scale,
+            _pad: [0.0; 2],
+        }
+    }
+
+    fn set_layered_ex_style(hwnd: HWND, layered: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        };
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let next = if layered {
+                ex | WS_EX_LAYERED.0
+            } else {
+                ex & !WS_EX_LAYERED.0
+            };
+            if next != ex {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    fn uses_refracted_layered_glass(&self) -> bool {
+        !self.config.glass_style.is_win11_acrylic()
+            && self.config.glass_quality != config::GlassQuality::Eco
+    }
+
+    fn apply_glass_appearance(&mut self) {
+        glass_theme::apply_config(&self.config);
+        self.sync_capture_exclusion();
+        self.sync_snip_timer();
+        self.backdrop_dirty = true;
+        self.popup_backdrop_dirty = true;
+
+        if self.config.glass_style.is_win11_acrylic() {
+            // Native Windows 11 Fluent Acrylic: hardware DWM blur, native AA 8px corners & drop shadow, 0 refraction RAM!
+            self.main_fx = None;
+            self.popup_fx = None;
+            Self::set_layered_ex_style(self.main_hwnd, false);
+            Self::set_layered_ex_style(self.popup_hwnd, false);
+            let th = glass_theme::current();
+            win_integration::apply_win11_acrylic_window_style(
+                self.main_hwnd.0 as isize,
+                th.acrylic_alpha,
+                th.acrylic_r,
+                th.acrylic_g,
+                th.acrylic_b,
+            );
+            win_integration::apply_win11_acrylic_window_style(
+                self.popup_hwnd.0 as isize,
+                th.acrylic_alpha,
+                th.acrylic_r,
+                th.acrylic_g,
+                th.acrylic_b,
+            );
+        } else if self.config.glass_quality == config::GlassQuality::Eco {
+            // Eco Liquid Glass: OS Acrylic blur + 24px rounded window region, 0 refraction buffers!
+            self.main_fx = None;
+            self.popup_fx = None;
+            Self::set_layered_ex_style(self.main_hwnd, false);
+            Self::set_layered_ex_style(self.popup_hwnd, false);
+            let th = glass_theme::current();
+            win_integration::apply_fluent_mica_window_style(self.main_hwnd.0 as isize, true);
+            win_integration::apply_fluent_mica_window_style(self.popup_hwnd.0 as isize, true);
+            win_integration::set_acrylic_blur_behind(
+                self.main_hwnd.0 as isize,
+                th.acrylic_alpha,
+                th.acrylic_r,
+                th.acrylic_g,
+                th.acrylic_b,
+            );
+            win_integration::set_acrylic_blur_behind(
+                self.popup_hwnd.0 as isize,
+                th.acrylic_alpha,
+                th.acrylic_r,
+                th.acrylic_g,
+                th.acrylic_b,
+            );
+        } else {
+            // Balanced / Ultra Liquid Glass: UpdateLayeredWindow AA 24px corners + SDF bevel refraction
+            Self::set_layered_ex_style(self.main_hwnd, true);
+            Self::set_layered_ex_style(self.popup_hwnd, true);
+            // `main_fx` and `popup_fx` are allocated lazily on paint & freed immediately on hide!
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(
+                    self.main_hwnd,
+                    windows::Win32::Graphics::Gdi::HRGN::default(),
+                    true,
+                );
+                let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(
+                    self.popup_hwnd,
+                    windows::Win32::Graphics::Gdi::HRGN::default(),
+                    true,
+                );
+            }
+        }
+        if self.main_visible {
+            unsafe {
+                let _ = InvalidateRect(self.main_hwnd, None, false);
+            }
+        }
+        if self.popup_opened_at.is_some() {
+            unsafe {
+                let _ = InvalidateRect(self.popup_hwnd, None, false);
+            }
+        }
+        self.sync_ultra_bg_timer();
+    }
+
+    /// Starts the live backdrop refresh timer ONLY while visible in `Ultra` Liquid Glass mode;
+    /// kills it immediately in `Acrylic` / `Eco` / `Balanced` or when hidden to tray (0% idle CPU).
+    fn sync_ultra_bg_timer(&self) {
+        unsafe {
+            if self.main_visible
+                && self.uses_refracted_layered_glass()
+                && self.config.glass_quality == config::GlassQuality::Ultra
+            {
+                SetTimer(self.main_hwnd, TIMER_ULTRA_BG, ULTRA_BG_INTERVAL_MS, None);
+            } else {
+                let _ = KillTimer(self.main_hwnd, TIMER_ULTRA_BG);
+            }
+        }
+    }
+
+    /// Refracted glass reads the desktop behind the window, so the window has to be hidden from
+    /// captures, except while the user takes a screenshot. `Eco` / `Acrylic` never need hiding.
+    fn sync_capture_exclusion(&self) {
+        let snipping = self.snip_hold_until.is_some();
+        let excluded = self.uses_refracted_layered_glass() && !snipping;
+        LiquidGlassFx::set_capture_paused(snipping);
+        LiquidGlassFx::set_excluded_from_capture(self.main_hwnd, excluded);
+        LiquidGlassFx::set_excluded_from_capture(self.popup_hwnd, excluded);
+    }
+
+    /// Watches for screenshots only while a refracted glass window is on screen.
+    fn sync_snip_timer(&mut self) {
+        let visible = self.main_visible || self.popup_opened_at.is_some();
+        if visible && self.uses_refracted_layered_glass() {
+            unsafe {
+                SetTimer(
+                    self.main_hwnd,
+                    TIMER_SNIP_WATCH,
+                    SNIP_WATCH_INTERVAL_MS,
+                    None,
+                );
+            }
+        } else {
+            unsafe {
+                let _ = KillTimer(self.main_hwnd, TIMER_SNIP_WATCH);
+            }
+            if self.snip_hold_until.take().is_some() {
+                self.sync_capture_exclusion();
+            }
+        }
+    }
+
+    fn on_snip_watch_tick(&mut self) {
+        let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0 };
+        // Win+Shift is caught before S is pressed, so the windows are back before the snip starts.
+        let chord = (down(VK_LWIN) || down(VK_RWIN)) && down(VK_SHIFT);
+        // Any non-zero value also covers a tap between two ticks.
+        let print_screen = unsafe { GetAsyncKeyState(VK_SNAPSHOT.0 as i32) } != 0;
+
+        if chord || print_screen || win_integration::is_snipping_tool_foreground() {
+            let starting = self.snip_hold_until.is_none();
+            self.snip_hold_until = Some(Instant::now() + SNIP_HOLD);
+            if starting {
+                self.sync_capture_exclusion();
+            }
+        } else if self.snip_hold_until.is_some_and(|t| Instant::now() >= t) {
+            self.snip_hold_until = None;
+            self.sync_capture_exclusion();
+            self.backdrop_dirty = true;
+            self.popup_backdrop_dirty = true;
+            unsafe {
+                if self.main_visible {
+                    let _ = InvalidateRect(self.main_hwnd, None, false);
+                }
+                if self.popup_opened_at.is_some() {
+                    let _ = InvalidateRect(self.popup_hwnd, None, false);
+                }
+            }
         }
     }
 
@@ -480,12 +770,118 @@ impl AppController {
             write_wide_tip(&mut nid.szTip, "PodsControl — Waiting for AirPods");
             let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
-            if self.config.enable_global_hotkeys {
-                let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-                let _ = RegisterHotKey(self.main_hwnd, HK_TOGGLE_UI, mods, 0x41); // 'A'
-                let _ = RegisterHotKey(self.main_hwnd, HK_CONNECT_AUDIO, mods, 0x43); // 'C'
-                let _ = RegisterHotKey(self.main_hwnd, HK_CYCLE_ANC, mods, 0x4E);
-                // 'N'
+            self.reregister_hotkeys();
+            self.install_taskbar_media_buttons();
+        }
+    }
+
+    fn install_taskbar_media_buttons(&mut self) {
+        if self.thb_added {
+            return;
+        }
+        let Some(ref tbl) = self.taskbar_list else {
+            return;
+        };
+        unsafe {
+            let _ = tbl.HrInit();
+            let make_btn = |id: u32, icon: Option<HICON>, tip: &str| {
+                let mut b = THUMBBUTTON {
+                    dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
+                    iId: id,
+                    hIcon: icon.unwrap_or_default(),
+                    dwFlags: THBF_ENABLED,
+                    ..Default::default()
+                };
+                write_wide_tip(&mut b.szTip, tip);
+                b
+            };
+            let play_icon = if self.state.media_playing {
+                self.thb_pause_icon
+            } else {
+                self.thb_play_icon
+            };
+            let play_tip = if self.state.media_playing {
+                "Pause"
+            } else {
+                "Play"
+            };
+            let buttons = [
+                make_btn(THB_PREV, self.thb_prev_icon, "Previous Track"),
+                make_btn(THB_PLAY_PAUSE, play_icon, play_tip),
+                make_btn(THB_NEXT, self.thb_next_icon, "Next Track"),
+            ];
+            if tbl.ThumbBarAddButtons(self.main_hwnd, &buttons).is_ok() {
+                self.thb_added = true;
+                self.thb_last_playing = Some(self.state.media_playing);
+            }
+        }
+    }
+
+    fn sync_taskbar_play_button(&mut self) {
+        if !self.thb_added || self.thb_last_playing == Some(self.state.media_playing) {
+            return;
+        }
+        let Some(ref tbl) = self.taskbar_list else {
+            return;
+        };
+        let mut btn = THUMBBUTTON {
+            dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
+            iId: THB_PLAY_PAUSE,
+            hIcon: if self.state.media_playing {
+                self.thb_pause_icon
+            } else {
+                self.thb_play_icon
+            }
+            .unwrap_or_default(),
+            dwFlags: THBF_ENABLED,
+            ..Default::default()
+        };
+        write_wide_tip(
+            &mut btn.szTip,
+            if self.state.media_playing {
+                "Pause"
+            } else {
+                "Play"
+            },
+        );
+        unsafe {
+            let _ = tbl.ThumbBarUpdateButtons(self.main_hwnd, &[btn]);
+        }
+        self.thb_last_playing = Some(self.state.media_playing);
+    }
+
+    fn reregister_hotkeys(&self) {
+        unsafe {
+            let _ = UnregisterHotKey(self.main_hwnd, HK_TOGGLE_UI);
+            let _ = UnregisterHotKey(self.main_hwnd, HK_CONNECT_AUDIO);
+            let _ = UnregisterHotKey(self.main_hwnd, HK_CYCLE_ANC);
+
+            if !self.config.enable_global_hotkeys {
+                return;
+            }
+            for (id, bind) in [
+                (HK_TOGGLE_UI, self.config.hotkey_toggle_ui),
+                (HK_CONNECT_AUDIO, self.config.hotkey_connect_audio),
+                (HK_CYCLE_ANC, self.config.hotkey_cycle_anc),
+            ] {
+                if !bind.is_bound() {
+                    continue;
+                }
+                let mut mods = MOD_NOREPEAT;
+                if bind.ctrl {
+                    mods |= MOD_CONTROL;
+                }
+                if bind.alt {
+                    mods |= MOD_ALT;
+                }
+                if bind.shift {
+                    mods |= MOD_SHIFT;
+                }
+                if bind.win {
+                    mods |= MOD_WIN;
+                }
+                let _: HOT_KEY_MODIFIERS = mods;
+                let _ = RegisterHotKey(self.main_hwnd, id, mods, bind.vk);
             }
         }
     }
@@ -592,32 +988,63 @@ impl AppController {
     // ========================================================================
 
     fn show_main_flyout(&mut self) {
+        self.backdrop_dirty = true;
         self.refresh_audio_and_paired_status(true);
         if !self.main_visible {
             self.fit_main_window();
             self.position_window_near_tray(self.main_hwnd, MAIN_W, self.main_h, 14);
         }
         self.main_visible = true;
+        self.sync_ultra_bg_timer();
+        self.sync_snip_timer();
         self.ui.on_window_shown(&self.state, &self.config);
         unsafe {
             let _ = ShowWindow(self.main_hwnd, SW_SHOW);
+            self.apply_keep_on_top();
             let _ = SetForegroundWindow(self.main_hwnd);
             let _ = InvalidateRect(self.main_hwnd, None, false);
         }
         self.ensure_anim_timer();
         unsafe {
-            SetTimer(self.main_hwnd, TIMER_VOL_SYNC, 350, None);
+            SetTimer(self.main_hwnd, TIMER_VOL_SYNC, 1000, None);
+        }
+    }
+
+    /// Pins the main window above other apps, or lets them cover it, as set in Settings.
+    fn apply_keep_on_top(&self) {
+        let level = if self.config.keep_on_top {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        unsafe {
+            let _ = SetWindowPos(
+                self.main_hwnd,
+                level,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 
     fn hide_main_flyout(&mut self) {
         self.main_visible = false;
+        self.ultra_pending_paint = false;
+        self.sync_ultra_bg_timer();
+        self.sync_snip_timer();
         self.ui.on_mouse_leave();
         unsafe {
             let _ = ShowWindow(self.main_hwnd, SW_HIDE);
+            if self.popup_opened_at.is_none() {
+                let _ = KillTimer(self.main_hwnd, TIMER_VOL_SYNC);
+            }
         }
-        // Release GPU HwndRenderTarget & trim working set -> drops back under ~8 MB RAM!
+        // Release ALL off-screen surfaces, LUTs, & blur buffers -> minimal tray RAM & 0.00% CPU!
         self.main_rt = None;
+        self.main_fx = None;
         self.stop_anim_timer_if_idle();
         if self.popup_opened_at.is_none() {
             trim_process_working_set();
@@ -627,7 +1054,9 @@ impl AppController {
     fn trigger_case_popup(&mut self, is_manual_preview: bool) {
         let was_open = self.popup_opened_at.is_some();
         self.popup_opened_at = Some(Instant::now());
+        self.sync_snip_timer();
         self.popup_manual_preview = is_manual_preview;
+        self.popup_backdrop_dirty = true;
         if !was_open {
             // Offset slightly left if main flyout is also open, otherwise bottom-right corner
             let right_margin = if self.main_visible {
@@ -643,13 +1072,14 @@ impl AppController {
         }
         self.ensure_anim_timer();
         unsafe {
-            SetTimer(self.main_hwnd, TIMER_VOL_SYNC, 350, None);
+            SetTimer(self.main_hwnd, TIMER_VOL_SYNC, 1000, None);
         }
     }
 
     fn dismiss_case_popup(&mut self, user_clicked_close: bool) {
         self.popup_opened_at = None;
         self.popup_manual_preview = false;
+        self.sync_snip_timer();
         if user_clicked_close && self.was_case_open {
             // Stay closed until the case is physically closed and reopened!
             self.popup_suppressed_until_close = true;
@@ -657,8 +1087,12 @@ impl AppController {
         self.popup_mouse = None;
         unsafe {
             let _ = ShowWindow(self.popup_hwnd, SW_HIDE);
+            if !self.main_visible {
+                let _ = KillTimer(self.main_hwnd, TIMER_VOL_SYNC);
+            }
         }
         self.popup_rt = None;
+        self.popup_fx = None;
         self.stop_anim_timer_if_idle();
         if !self.main_visible {
             trim_process_working_set();
@@ -728,9 +1162,10 @@ impl AppController {
             let elapsed = opened.elapsed().as_secs_f32();
             if self.popup_manual_preview && elapsed >= self.config.popup_duration_secs {
                 self.dismiss_case_popup(false);
-            } else if self.popup_manual_preview {
-                keep_running = true;
             } else {
+                if self.popup_manual_preview || elapsed < 0.65 {
+                    keep_running = true;
+                }
                 unsafe {
                     let _ = InvalidateRect(self.popup_hwnd, None, false);
                 }
@@ -743,7 +1178,6 @@ impl AppController {
                 let _ = KillTimer(self.main_hwnd, TIMER_ANIM);
             }
             self.timer_armed = false;
-            trim_process_working_set();
         }
     }
 
@@ -775,29 +1209,75 @@ impl AppController {
         }
         // Recreated at the new size on the next paint.
         self.main_rt = None;
+        self.backdrop_dirty = true;
+        // `Eco` rounds the corners with a fixed-size window region.
+        if self.config.glass_quality == config::GlassQuality::Eco
+            && !self.config.glass_style.is_win11_acrylic()
+        {
+            win_integration::apply_rounded_window_region(self.main_hwnd.0 as isize, 24.0);
+        }
     }
 
     fn paint_main(&mut self) {
         self.fit_main_window();
         unsafe {
             let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(self.main_hwnd, &mut ps);
+            let paint_hdc = BeginPaint(self.main_hwnd, &mut ps);
 
             if self.main_rt.is_none() {
-                self.main_rt = self.d2d.create_hwnd_target(self.main_hwnd).ok();
+                self.main_rt = self.d2d.create_glass_surface(self.main_hwnd).ok();
+            }
+            if self.uses_refracted_layered_glass() && self.main_fx.is_none() {
+                self.main_fx = LiquidGlassFx::new();
+                self.sync_capture_exclusion();
+                self.backdrop_dirty = true;
+            }
+
+            let mut gpu_ok = false;
+            let force_cap = self.backdrop_dirty;
+            if self.uses_refracted_layered_glass() {
+                if let Some(ref surf) = self.main_rt {
+                    let w = surf.px_w();
+                    let h = surf.px_h();
+                    let params = self.build_shader_params(w, h, self.main_hwnd);
+                    if let (Some(ref mut surf), Some(ref mut fx)) =
+                        (&mut self.main_rt, &mut self.main_fx)
+                    {
+                        if let Some(bits) = surf.bits_mut() {
+                            gpu_ok = fx.render_refracted_backdrop(
+                                self.main_hwnd,
+                                w,
+                                h,
+                                &params,
+                                force_cap,
+                                bits,
+                            );
+                        }
+                    }
+                }
+            }
+            if gpu_ok {
+                self.backdrop_dirty = false;
             }
 
             let mut recreate = false;
-            if let Some(ref rt) = self.main_rt {
-                rt.BeginDraw();
-                let painter = D2DPainter::new(&self.d2d, rt);
+            if let Some(ref surf) = self.main_rt {
+                surf.rt.BeginDraw();
+                let painter = D2DPainter::new(&self.d2d, &surf.rt, surf.noise_brush.as_ref());
                 self.ui.render_main_window(
                     &painter,
                     &self.state,
                     &self.config,
                     &self.audio_endpoints,
+                    gpu_ok,
                 );
-                if rt.EndDraw(None, None).is_err() {
+                if surf.rt.EndDraw(None, None).is_ok() {
+                    if gpu_ok {
+                        surf.present_layered(self.main_hwnd);
+                    } else {
+                        surf.present_to_hdc(paint_hdc);
+                    }
+                } else {
                     recreate = true;
                 }
             }
@@ -807,34 +1287,73 @@ impl AppController {
 
             let _ = EndPaint(self.main_hwnd, &ps);
         }
-        if !self.timer_armed {
-            trim_process_working_set();
-        }
+        self.ultra_pending_paint = false;
     }
 
     fn paint_popup(&mut self) {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(self.popup_hwnd, &mut ps);
+            let paint_hdc = BeginPaint(self.popup_hwnd, &mut ps);
 
             if let Some(opened) = self.popup_opened_at {
                 if self.popup_rt.is_none() {
-                    self.popup_rt = self.d2d.create_hwnd_target(self.popup_hwnd).ok();
+                    self.popup_rt = self.d2d.create_glass_surface(self.popup_hwnd).ok();
+                }
+                if self.uses_refracted_layered_glass() && self.popup_fx.is_none() {
+                    self.popup_fx = LiquidGlassFx::new();
+                    self.sync_capture_exclusion();
+                    self.popup_backdrop_dirty = true;
+                }
+
+                let mut gpu_ok = false;
+                let force_pop = self.popup_backdrop_dirty
+                    || self.config.glass_quality == config::GlassQuality::Ultra;
+                if self.uses_refracted_layered_glass() {
+                    if let Some(ref surf) = self.popup_rt {
+                        let w = surf.px_w();
+                        let h = surf.px_h();
+                        let params = self.build_shader_params(w, h, self.popup_hwnd);
+                        if let (Some(ref mut surf), Some(ref mut fx)) =
+                            (&mut self.popup_rt, &mut self.popup_fx)
+                        {
+                            if let Some(bits) = surf.bits_mut() {
+                                gpu_ok = fx.render_refracted_backdrop(
+                                    self.popup_hwnd,
+                                    w,
+                                    h,
+                                    &params,
+                                    force_pop,
+                                    bits,
+                                );
+                            }
+                        }
+                    }
+                }
+                if gpu_ok {
+                    self.popup_backdrop_dirty = false;
                 }
 
                 let elapsed = opened.elapsed().as_secs_f32();
                 let mut recreate = false;
-                if let Some(ref rt) = self.popup_rt {
-                    rt.BeginDraw();
-                    let painter = D2DPainter::new(&self.d2d, rt);
+                if let Some(ref surf) = self.popup_rt {
+                    surf.rt.BeginDraw();
+                    let painter = D2DPainter::new(&self.d2d, &surf.rt, surf.noise_brush.as_ref());
                     self.ui.render_case_popup(
                         &painter,
                         &self.state,
                         elapsed,
                         self.config.popup_duration_secs,
+                        self.popup_manual_preview,
                         self.popup_mouse,
+                        gpu_ok,
                     );
-                    if rt.EndDraw(None, None).is_err() {
+                    if surf.rt.EndDraw(None, None).is_ok() {
+                        if gpu_ok {
+                            surf.present_layered(self.popup_hwnd);
+                        } else {
+                            surf.present_to_hdc(paint_hdc);
+                        }
+                    } else {
                         recreate = true;
                     }
                 }
@@ -1007,6 +1526,13 @@ impl AppController {
                 self.state.airpods_volume = vol;
                 self.state.airpods_muted = muted;
             }
+            let snap = get_media_session_snapshot();
+            self.state.media_playing = snap.playing;
+            self.state.media_title = snap.title;
+            self.state.media_artist = snap.artist;
+            self.state.media_position_secs = snap.position_secs;
+            self.state.media_duration_secs = snap.duration_secs;
+            self.state.media_can_seek = snap.can_seek;
 
             self.update_tray_icon_if_changed();
             if self.popup_opened_at.is_some() {
@@ -1067,6 +1593,13 @@ impl AppController {
                                 self.state.airpods_volume = vol;
                                 self.state.airpods_muted = muted;
                             }
+                            let snap = get_media_session_snapshot();
+                            self.state.media_playing = snap.playing;
+                            self.state.media_title = snap.title;
+                            self.state.media_artist = snap.artist;
+                            self.state.media_position_secs = snap.position_secs;
+                            self.state.media_duration_secs = snap.duration_secs;
+                            self.state.media_can_seek = snap.can_seek;
 
                             self.update_tray_icon_if_changed();
                         }
@@ -1122,6 +1655,8 @@ impl AppController {
             .map(|prev| in_ear_count < prev)
             .unwrap_or(false);
 
+        // Require at least 2 consecutive confirming packets before pausing/switching on a drop
+        // (eliminates random pauses from single stray/glitched BLE frames!)
         let stable_count = if is_decreasing {
             let hits = match self.pending_in_ear {
                 Some((cand, count)) if cand == in_ear_count => count.saturating_add(1),
@@ -1218,7 +1753,7 @@ impl AppController {
                 } else {
                     confirmed_count > prev_count
                 };
-                if switch_to_speakers {
+                if switch_to_speakers && self.state.connected_audio {
                     std::thread::spawn(move || {
                         let _ = switch_to_non_airpods_output(&filter);
                     });
@@ -1325,6 +1860,13 @@ impl AppController {
             self.state.airpods_volume = vol;
             self.state.airpods_muted = muted;
         }
+        let snap = get_media_session_snapshot();
+        self.state.media_playing = snap.playing;
+        self.state.media_title = snap.title;
+        self.state.media_artist = snap.artist;
+        self.state.media_position_secs = snap.position_secs;
+        self.state.media_duration_secs = snap.duration_secs;
+        self.state.media_can_seek = snap.can_seek;
 
         self.update_tray_icon_if_changed();
     }
@@ -1529,6 +2071,28 @@ impl AppController {
                         let _ = InvalidateRect(self.main_hwnd, None, false);
                     }
                 }
+                UiAction::MediaNextTrack => {
+                    std::thread::spawn(|| {
+                        media_next_track();
+                    });
+                }
+                UiAction::MediaPrevTrack => {
+                    std::thread::spawn(|| {
+                        media_previous_track();
+                    });
+                }
+                UiAction::SeekMediaFraction(frac) => {
+                    let clamped = frac.clamp(0.0, 1.0);
+                    if self.state.media_duration_secs > 1.0 {
+                        self.state.media_position_secs = clamped * self.state.media_duration_secs;
+                    }
+                    std::thread::spawn(move || {
+                        media_seek_fraction(clamped);
+                    });
+                    unsafe {
+                        let _ = InvalidateRect(self.main_hwnd, None, false);
+                    }
+                }
                 UiAction::SetListeningMode(mode) => {
                     self.state.listening_mode = mode;
                     if let Some(ref bridge) = self.aap_bridge {
@@ -1605,6 +2169,24 @@ impl AppController {
                         });
                     }
                 }
+                UiAction::RefreshVolume => {
+                    if let Some((vol, muted)) =
+                        get_airpods_volume_and_mute(&self.config.preferred_device_name)
+                    {
+                        self.state.airpods_volume = vol;
+                        self.state.airpods_muted = muted;
+                    }
+                    let snap = get_media_session_snapshot();
+                    self.state.media_playing = snap.playing;
+                    self.state.media_title = snap.title;
+                    self.state.media_artist = snap.artist;
+                    self.state.media_position_secs = snap.position_secs;
+                    self.state.media_duration_secs = snap.duration_secs;
+                    self.state.media_can_seek = snap.can_seek;
+                    unsafe {
+                        let _ = InvalidateRect(self.main_hwnd, None, false);
+                    }
+                }
                 UiAction::RefreshAudioEndpoints => {
                     self.refresh_audio_and_paired_status(true);
                 }
@@ -1644,6 +2226,9 @@ impl AppController {
                 UiAction::SaveConfig => {
                     self.config.save();
                     self.config.sync_startup_registry();
+                    self.reregister_hotkeys();
+                    self.apply_glass_appearance();
+                    self.apply_keep_on_top();
                     self.ui.wake_animations(500);
                     self.ensure_anim_timer();
                 }
@@ -1681,6 +2266,8 @@ impl AppController {
                     w!("Play Media")
                 },
             );
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_PREV_TRACK, w!("Previous Track"));
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_NEXT_TRACK, w!("Next Track"));
             let _ = AppendMenuW(
                 hmenu,
                 MF_STRING,
@@ -1729,6 +2316,8 @@ impl AppController {
             match cmd.0 as usize {
                 MENU_OPEN => self.show_main_flyout(),
                 MENU_PLAY_PAUSE => self.execute_actions(vec![UiAction::ToggleMediaPlayPause]),
+                MENU_PREV_TRACK => self.execute_actions(vec![UiAction::MediaPrevTrack]),
+                MENU_NEXT_TRACK => self.execute_actions(vec![UiAction::MediaNextTrack]),
                 MENU_MUTE => self.execute_actions(vec![UiAction::ToggleAirPodsMute]),
                 MENU_CONNECT => self.execute_actions(vec![UiAction::ToggleConnectAudio]),
                 MENU_POPUP => self.trigger_case_popup(true),
@@ -1811,6 +2400,38 @@ unsafe extern "system" fn main_wnd_proc(
     }
 
     match msg {
+        WM_COMMAND => {
+            let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+            let id = (wparam.0 & 0xFFFF) as u32;
+            if code == THBN_CLICKED {
+                APP.with(|cell| {
+                    if let Some(ref mut app) = cell
+                        .try_borrow_mut()
+                        .ok()
+                        .as_deref_mut()
+                        .and_then(|o| o.as_mut())
+                    {
+                        match id {
+                            THB_PREV => {
+                                media_previous_track();
+                            }
+                            THB_PLAY_PAUSE => {
+                                toggle_media_play_pause();
+                                app.state.media_playing = !app.state.media_playing;
+                                app.sync_taskbar_play_button();
+                                let _ = InvalidateRect(app.main_hwnd, None, false);
+                            }
+                            THB_NEXT => {
+                                media_next_track();
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             APP.with(|cell| {
@@ -1821,6 +2442,22 @@ unsafe extern "system" fn main_wnd_proc(
                     .and_then(|o| o.as_mut())
                 {
                     app.paint_main();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOVE => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.main_visible {
+                        app.backdrop_dirty = true;
+                        let _ = InvalidateRect(app.main_hwnd, None, false);
+                    }
                 }
             });
             LRESULT(0)
@@ -1850,6 +2487,19 @@ unsafe extern "system" fn main_wnd_proc(
                     if !app.ui.update_user_checked {
                         app.check_for_updates(false);
                     }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_SNIP_WATCH => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    app.on_snip_watch_tick();
                 }
             });
             LRESULT(0)
@@ -1904,6 +2554,40 @@ unsafe extern "system" fn main_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_ULTRA_BG => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if !app.main_visible
+                        || !app.uses_refracted_layered_glass()
+                        || app.config.glass_quality != config::GlassQuality::Ultra
+                    {
+                        let _ = KillTimer(app.main_hwnd, TIMER_ULTRA_BG);
+                        app.ultra_pending_paint = false;
+                    } else if !app.ultra_pending_paint && !app.ui.mouse_down && !app.timer_armed {
+                        // Fast memcmp probe: ONLY invalidate & redraw if desktop pixels behind
+                        // the window actually changed! Static screen = ~0% CPU even on Ultra!
+                        let changed = if let (Some(ref surf), Some(ref mut fx)) =
+                            (&app.main_rt, &mut app.main_fx)
+                        {
+                            fx.poll_backdrop_changed(app.main_hwnd, surf.px_w(), surf.px_h())
+                        } else {
+                            true
+                        };
+                        if changed {
+                            app.ultra_pending_paint = true;
+                            app.backdrop_dirty = true;
+                            let _ = InvalidateRect(app.main_hwnd, None, false);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_VOL_SYNC => {
             APP.with(|cell| {
                 if let Some(ref mut app) = cell
@@ -1914,27 +2598,51 @@ unsafe extern "system" fn main_wnd_proc(
                 {
                     if !app.main_visible {
                         let _ = KillTimer(app.main_hwnd, TIMER_VOL_SYNC);
-                    } else if app.ui.active_tab == ui::ActiveTab::AudioOutput && !app.ui.mouse_down
-                    {
-                        let mut changed = false;
-                        if let Some((vol, muted)) =
-                            get_airpods_volume_and_mute(&app.config.preferred_device_name)
-                        {
-                            if (app.state.airpods_volume - vol).abs() > 0.005
-                                || app.state.airpods_muted != muted
-                            {
-                                app.state.airpods_volume = vol;
-                                app.state.airpods_muted = muted;
-                                changed = true;
+                    } else {
+                        if glass_theme::poll_reload() {
+                            app.backdrop_dirty = true;
+                            let _ = InvalidateRect(app.main_hwnd, None, false);
+                            if app.popup_opened_at.is_some() {
+                                let _ = InvalidateRect(app.popup_hwnd, None, false);
                             }
                         }
-                        let playing = is_media_playing();
-                        if app.state.media_playing != playing {
-                            app.state.media_playing = playing;
-                            changed = true;
-                        }
-                        if changed {
-                            let _ = InvalidateRect(app.main_hwnd, None, false);
+                        if matches!(
+                            app.ui.active_tab,
+                            ui::ActiveTab::Overview | ui::ActiveTab::AudioOutput
+                        ) && !app.ui.mouse_down
+                        {
+                            let mut changed = false;
+                            if let Some((vol, muted)) =
+                                get_airpods_volume_and_mute(&app.config.preferred_device_name)
+                            {
+                                if (app.state.airpods_volume - vol).abs() > 0.005
+                                    || app.state.airpods_muted != muted
+                                {
+                                    app.state.airpods_volume = vol;
+                                    app.state.airpods_muted = muted;
+                                    changed = true;
+                                }
+                            }
+                            let snap = get_media_session_snapshot();
+                            if app.state.media_playing != snap.playing
+                                || app.state.media_title != snap.title
+                                || app.state.media_artist != snap.artist
+                                || (app.state.media_position_secs - snap.position_secs).abs() > 0.4
+                                || (app.state.media_duration_secs - snap.duration_secs).abs() > 0.4
+                                || app.state.media_can_seek != snap.can_seek
+                            {
+                                app.state.media_playing = snap.playing;
+                                app.state.media_title = snap.title;
+                                app.state.media_artist = snap.artist;
+                                app.state.media_position_secs = snap.position_secs;
+                                app.state.media_duration_secs = snap.duration_secs;
+                                app.state.media_can_seek = snap.can_seek;
+                                changed = true;
+                            }
+                            if changed {
+                                app.sync_taskbar_play_button();
+                                let _ = InvalidateRect(app.main_hwnd, None, false);
+                            }
                         }
                     }
                 }
@@ -1961,26 +2669,17 @@ unsafe extern "system" fn main_wnd_proc(
                         app.tracking_mouse_main = true;
                     }
                     let mut actions = Vec::new();
-                    app.ui.on_mouse_move(mx, my, &mut app.config, &mut actions);
-                    app.ensure_anim_timer();
+                    let needs_anim =
+                        app.ui
+                            .on_mouse_move(mx, my, &app.state, &mut app.config, &mut actions);
+                    if needs_anim || !actions.is_empty() {
+                        app.ensure_anim_timer();
+                        if app.ui.mouse_down {
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                    }
                     if !actions.is_empty() {
                         app.execute_actions(actions);
-                    }
-                }
-            });
-            LRESULT(0)
-        }
-        WM_MOUSEWHEEL => {
-            let delta = (wparam.0 >> 16) as u16 as i16;
-            APP.with(|cell| {
-                if let Some(ref mut app) = cell
-                    .try_borrow_mut()
-                    .ok()
-                    .as_deref_mut()
-                    .and_then(|o| o.as_mut())
-                {
-                    if app.ui.on_mouse_wheel(delta) {
-                        let _ = InvalidateRect(hwnd, None, false);
                     }
                 }
             });
@@ -2024,10 +2723,13 @@ unsafe extern "system" fn main_wnd_proc(
                         &ports,
                         &mut actions,
                     );
-                    app.ensure_anim_timer();
                     if !actions.is_empty() {
                         app.execute_actions(actions);
                     }
+                    // Step & paint immediately on click (0ms first-frame latency instead of waiting for next timer!)
+                    app.ui.step_physics(&app.state, &app.config);
+                    app.ensure_anim_timer();
+                    let _ = InvalidateRect(hwnd, None, false);
                 }
             });
             LRESULT(0)
@@ -2042,6 +2744,40 @@ unsafe extern "system" fn main_wnd_proc(
                     .and_then(|o| o.as_mut())
                 {
                     app.ui.on_mouse_up();
+                    app.ensure_anim_timer();
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+            let (mx, my) = (pt.x as f32 * 96.0 / dpi, pt.y as f32 * 96.0 / dpi);
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    let mut actions = Vec::new();
+                    app.ui.on_mouse_wheel(
+                        mx,
+                        my,
+                        delta,
+                        &app.state,
+                        &app.audio_endpoints,
+                        &mut actions,
+                    );
+                    app.execute_actions(actions);
+                    app.ensure_anim_timer();
+                    let _ = InvalidateRect(hwnd, None, false);
                 }
             });
             LRESULT(0)
@@ -2068,6 +2804,45 @@ unsafe extern "system" fn main_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let vk = wparam.0 as u32;
+            let mut handled = false;
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.ui.listening_keybind.is_some() {
+                        let ctrl = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+                        let alt = (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+                        let shift = (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+                        let win = (GetKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
+                            || (GetKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+                        let mut actions = Vec::new();
+                        handled = app.ui.on_key_pressed(
+                            ctrl,
+                            alt,
+                            shift,
+                            win,
+                            vk,
+                            &mut app.config,
+                            &mut actions,
+                        );
+                        if !actions.is_empty() {
+                            app.execute_actions(actions);
+                        }
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                }
+            });
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
         WM_HOTKEY => {
             let hk_id = wparam.0 as i32;
             APP.with(|cell| {
@@ -2088,7 +2863,9 @@ unsafe extern "system" fn main_wnd_proc(
                         HK_CONNECT_AUDIO => {
                             app.execute_actions(vec![UiAction::ToggleConnectAudio]);
                         }
-                        HK_CYCLE_ANC if app.state.aap_bridge_connected => {
+                        HK_CYCLE_ANC
+                            if app.state.aap_bridge_connected && app.state.model.supports_anc() =>
+                        {
                             let next = app
                                 .state
                                 .listening_mode
@@ -2256,7 +3033,28 @@ unsafe extern "system" fn main_wnd_proc(
             PostQuitMessage(0);
             LRESULT(0)
         }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        other => {
+            let mut handled_tbc = false;
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.taskbar_btn_created_msg != 0 && other == app.taskbar_btn_created_msg {
+                        app.thb_added = false;
+                        app.install_taskbar_media_buttons();
+                        handled_tbc = true;
+                    }
+                }
+            });
+            if handled_tbc {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
     }
 }
 
@@ -2267,6 +3065,22 @@ unsafe extern "system" fn popup_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_MOVE => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.popup_opened_at.is_some() {
+                        app.popup_backdrop_dirty = true;
+                        let _ = InvalidateRect(app.popup_hwnd, None, false);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             APP.with(|cell| {
@@ -2300,7 +3114,16 @@ unsafe extern "system" fn popup_wnd_proc(
                         let _ = TrackMouseEvent(&mut tme);
                         app.tracking_mouse_popup = true;
                     }
+                    let close_btn = RectF::new(POPUP_W - 36.0, 12.0, 24.0, 24.0);
+                    let prev_hov = app
+                        .popup_mouse
+                        .map(|(px, py)| close_btn.contains(px, py))
+                        .unwrap_or(false);
+                    let next_hov = close_btn.contains(mx, my);
                     app.popup_mouse = Some((mx, my));
+                    if prev_hov != next_hov {
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
                 }
             });
             LRESULT(0)
@@ -2315,6 +3138,7 @@ unsafe extern "system" fn popup_wnd_proc(
                 {
                     app.tracking_mouse_popup = false;
                     app.popup_mouse = None;
+                    let _ = InvalidateRect(hwnd, None, false);
                 }
             });
             LRESULT(0)
@@ -2351,7 +3175,28 @@ unsafe extern "system" fn popup_wnd_proc(
             }
             LRESULT(0)
         }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        other => {
+            let mut handled_tbc = false;
+            APP.with(|cell| {
+                if let Some(ref mut app) = cell
+                    .try_borrow_mut()
+                    .ok()
+                    .as_deref_mut()
+                    .and_then(|o| o.as_mut())
+                {
+                    if app.taskbar_btn_created_msg != 0 && other == app.taskbar_btn_created_msg {
+                        app.thb_added = false;
+                        app.install_taskbar_media_buttons();
+                        handled_tbc = true;
+                    }
+                }
+            });
+            if handled_tbc {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
     }
 }
 
