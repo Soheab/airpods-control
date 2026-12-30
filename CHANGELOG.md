@@ -2,7 +2,7 @@
 
 All notable changes to PodsControl are documented here.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-30
 
 ### Added
 - **Liquid Glass** design, with a **Clear**, **Frosted**, **Tinted** or Windows **Acrylic** style and sliders for transparency, blur and edge distortion.
