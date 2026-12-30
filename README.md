@@ -1,93 +1,124 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="PodsControl banner" width="100%" />
+  <img src="docs/banner.png" alt="PodsControl, an AirPods app for Windows 11 with battery levels, ear detection and audio switching" width="100%" />
 </p>
 
-# PodsControl
+<h1 align="center">PodsControl: AirPods for Windows 11</h1>
 
-PodsControl is a native Windows 11 companion app for AirPods, written in Rust with Win32, Direct2D, and DirectWrite. It shows battery and charging status, controls Windows audio, and can pause media when you take an AirPod out.
+<p align="center">
+  See your AirPods battery on Windows, pause media when you take one out, and switch audio output.<br/>
+  Free, open source, one 1.1 MB app, and no drivers to install.
+</p>
 
-Pair your AirPods in Windows Bluetooth settings for audio playback. PodsControl reads battery and ear detection updates from Bluetooth Low Energy (BLE) advertisements. The standard setup uses your existing Bluetooth adapter and drivers. [Windows Bluetooth pairing guide](https://support.microsoft.com/en-us/windows/pair-a-bluetooth-device-in-windows-2be7b51f-6ae9-b757-a3b9-95ee40c3e242)
+<p align="center">
+  <a href="https://github.com/Soheab/airpods-control/releases/latest"><img src="https://img.shields.io/github/v/release/Soheab/airpods-control?label=release&color=2563eb" alt="Latest release" /></a>
+  <a href="https://github.com/Soheab/airpods-control/releases"><img src="https://img.shields.io/github/downloads/Soheab/airpods-control/total?color=2563eb" alt="Total downloads" /></a>
+  <a href="https://github.com/Soheab/airpods-control/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Soheab/airpods-control/ci.yml?branch=main&label=tests" alt="Test status" /></a>
+  <a href="https://github.com/Soheab/airpods-control/stargazers"><img src="https://img.shields.io/github/stars/Soheab/airpods-control?color=2563eb" alt="GitHub stars" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Soheab/airpods-control?color=2563eb" alt="MIT license" /></a>
+</p>
 
-The project was originally built with [Gemini](https://gemini.google.com/) and [Antigravity](https://antigravity.google/). It was tested on Windows 11 Pro 26H1 (build 28120.3542) with AirPods Pro 2 (USB-C) and a built-in MediaTek Bluetooth adapter.
+<p align="center">
+  <a href="https://github.com/Soheab/airpods-control/releases/latest/download/PodsControl-windows-x64.zip"><b>Download for Windows 11</b></a>
+  &nbsp;·&nbsp; <a href="#features">Features</a>
+  &nbsp;·&nbsp; <a href="#supported-airpods-and-beats">Supported models</a>
+  &nbsp;·&nbsp; <a href="#questions">Questions</a>
+  &nbsp;·&nbsp; <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-## Why this exists
+Windows plays sound through AirPods, but it doesn't show their battery or pause when you take one out. PodsControl adds that, in a small window that lives in the system tray.
 
-Windows can play audio through AirPods over Bluetooth. PodsControl adds the everyday controls you'd otherwise reach for your phone to use, including a quick battery check and automatic pause when you take an earbud out.
+| AirPods | Audio | Settings | Case popup |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/airpods.png" alt="AirPods battery levels, ear detection and volume on Windows 11" width="210" /> | <img src="docs/screenshots/audio.png" alt="Switching Windows audio output between AirPods and speakers" width="210" /> | <img src="docs/screenshots/settings.png" alt="PodsControl settings for appearance and performance" width="210" /> | <img src="docs/screenshots/case-popup.png" alt="Popup with AirPods and case battery when the case opens" width="210" /> |
 
-The app runs as a single native executable and can stay in the system tray for quick access to playback and audio output controls. The standard setup uses the Bluetooth drivers already installed on your PC. [Windows integration](src/win_integration.rs) · [Release workflow](.github/workflows/release.yml)
+<sub>Rendered by the app with example data, in the Balanced glass mode.</sub>
 
-## Install on Windows 11
+## Install
 
-Download the Windows x64 ZIP, extract it to a folder you'll keep (not inside the ZIP or your Temp folder), and run `PodsControl-windows-x64.exe`. The ZIP includes the MIT license and third-party license notices. Bluetooth LE is required for battery and ear detection. [Download PodsControl](https://github.com/Soheab/airpods-control/releases/latest/download/PodsControl-windows-x64.zip) · [Release notes](https://github.com/Soheab/airpods-control/releases/latest) · [All releases](https://github.com/Soheab/airpods-control/releases)
+1. Pair your AirPods in Windows: **Settings → Bluetooth & devices → Add device**. Hold the button on the case until the light flashes white. ([Microsoft's guide](https://support.microsoft.com/en-us/windows/pair-a-bluetooth-device-in-windows-2be7b51f-6ae9-b757-a3b9-95ee40c3e242))
+2. Download [**PodsControl-windows-x64.zip**](https://github.com/Soheab/airpods-control/releases/latest/download/PodsControl-windows-x64.zip) and extract it to a folder you'll keep.
+3. Run `PodsControl-windows-x64.exe`.
 
-### Update
+You need 64-bit Windows 11 and a Bluetooth adapter with Bluetooth LE. To build it yourself, see [Building from source](docs/building.md).
 
-Open **Settings** and use the **Updates** card, or right-click the tray icon and choose **Check for Updates**. The card also shows the commit your copy was built from, with a link to it on GitHub. When a newer release is available the entry changes to **Install Update**, which downloads it, replaces the executable, and restarts PodsControl in the tray. Your settings are kept. PodsControl also checks once at launch and shows a notification when an update is out.
-
-You can also update from PowerShell at any time:
+**Updating:** choose **Settings → Check Now**, or right-click the tray icon. PodsControl also checks when it starts. From PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/Soheab/airpods-control/main/update.ps1 | iex
 ```
 
-This updates `%LOCALAPPDATA%\PodsControl`. To update a copy somewhere else, run the `update.ps1` next to the executable, or pass `-InstallDir <folder>`. [Update script](update.ps1)
+This updates `%LOCALAPPDATA%\PodsControl`. For a copy somewhere else, run the `update.ps1` next to it.
 
-### Build and install from source
-
-Run the following PowerShell commands on a 64-bit Windows 11 PC with Git and WinGet. [Git for Windows](https://gitforwindows.org/) · [WinGet setup](https://learn.microsoft.com/en-us/windows/package-manager/winget/) · [Setup script](setup.ps1)
-
-```powershell
-git clone https://github.com/Soheab/airpods-control.git
-cd airpods-control
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
-```
-
-Setup installs Rust if needed and sets the default Rust toolchain. It uses MSVC when it detects Visual Studio C++ Build Tools, or installs and uses LLVM-MinGW (UCRT) otherwise. It builds and installs `airpods-control.exe` in `%LOCALAPPDATA%\PodsControl`, creates a Start Menu shortcut, registers launch at login, and starts the app minimized to the system tray. [Rustup](https://rustup.rs/) · [MSVC Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc) · [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw)
-
-Pass `-SkipStartup` to skip registering launch at login or `-NoLaunch` to skip starting the app after installation. To update a source install, pull the latest changes and rerun setup, or use the update steps above to switch to the latest release build.
-
-### Build manually
-
-From the repository directory, use the stable Rust MSVC toolchain and Visual Studio C++ Build Tools to run these PowerShell commands. [Rust setup on Windows](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup) · [Cargo documentation](https://doc.rust-lang.org/cargo/) · [Release workflow](.github/workflows/release.yml)
-
-```powershell
-cargo test
-cargo build --release --bin airpods-control
-.\target\release\airpods-control.exe
-```
-
-### Uninstall
-
-Run the `uninstall.ps1` next to the executable. The release ZIP and `setup.ps1` installs both include it. [Uninstall script](uninstall.ps1)
+**Uninstalling:** run the `uninstall.ps1` next to the app. It removes the app, its shortcuts and its settings, and leaves other files in the folder alone.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
-The script stops PodsControl and removes its Start Menu shortcut, login entry, the files it installed, and settings under `%APPDATA%\PodsControl`. Other files in the installation folder are kept. Run from the repository directory, it uninstalls `%LOCALAPPDATA%\PodsControl`; pass `-InstallDir <folder>` for a copy somewhere else.
-
 ## Features
 
-- **Battery and charging** for the left and right earbuds and the case, with a case-opening popup and configurable low-battery notifications. [BLE scanner](src/ble_scanner.rs)
-- **Automatic pause and resume** when you remove or reinsert an AirPod. Settings include a pause delay, **Single AirPod Mode** to pause only when both earbuds are out, and **Stay Paused if Manual**. [Ear detection logic](src/main.rs#L983)
-- **Windows audio controls** for volume, mute, playback, and output switching. **Auto-Route Audio** can switch between AirPods and PC speakers based on ear detection. [Windows audio integration](src/win_integration.rs)
-- **AirPods controls** in the **Controls** tab when an AAP bridge is connected (see below): noise control and the Adaptive noise level, which modes press and hold cycles between, press speed and duration, Conversation Awareness, Personalized Volume, noise control with one AirPod, on-device ear detection, volume swipe, case sounds, microphone side, and the firmware version. Only settings your model reports are shown. Settings you change are re-applied each time the AirPods connect, because Apple devices can reset them. [Controls tab](src/ui/controls.rs)
-- **Global shortcuts** for toggling the window (`Ctrl+Alt+A`), switching audio output (`Ctrl+Alt+C`), and cycling noise control (`Ctrl+Alt+N`, with a bridge). [Shortcut registration](src/main.rs#L470)
+- **AirPods battery on Windows.** Levels and charging status for the left AirPod, right AirPod and case, in the window and the tray icon. You can get a notification when they run low.
+- **Ear detection.** Media pauses when you take an AirPod out and resumes when you put it back. You can add a delay, or only pause when both are out.
+- **Case popup.** Open the case to see all battery levels, like on an iPhone.
+- **Audio switching.** Change the Windows output device in one click, or switch between AirPods and speakers automatically.
+- **Media controls.** Volume, mute, play, pause, skip and seek.
+- **Keyboard shortcuts.** Show the window (`Ctrl+Alt+A`) or switch audio output (`Ctrl+Alt+C`) from anywhere. Change them in **Settings → Shortcuts**.
+- **Glass design.** Clear, Frosted, Tinted or Windows Acrylic, with sliders for transparency, blur and edge distortion. **Eco** is the default and the lightest; **Balanced** and **Ultra** bend the background behind the window.
+- **Noise control and more**, with [extra software](#noise-control-needs-a-bridge).
 
-| AirPods | Audio | Settings |
-| --- | --- | --- |
-| ![AirPods tab preview](docs/screenshots/airpods.svg) | ![Audio tab preview](docs/screenshots/audio.svg) | ![Settings tab preview](docs/screenshots/settings.svg) |
+## Supported AirPods and Beats
 
-## Bluetooth compatibility
+| Model | Battery and ear detection | Noise control, with a bridge |
+| --- | :---: | :---: |
+| AirPods 1, 2, 3 and 4 | ✓ | |
+| AirPods 4 with ANC | ✓ | ✓ |
+| AirPods Pro 1 and Pro 2 (Lightning and USB-C) | ✓ | ✓ |
+| AirPods Max (Lightning and USB-C) | ✓ | ✓ |
+| Powerbeats Pro | ✓ | |
+| Beats Fit Pro and Beats Studio Buds | ✓ | ✓ |
 
-- **Recognized models** include AirPods 1–4 (including AirPods 4 with ANC), AirPods Pro 1 and 2, AirPods Max, Powerbeats Pro, Beats Fit Pro, and Beats Studio Buds. Available readings depend on the model and the data it broadcasts. [Model IDs](src/protocol.rs#L16)
-- **Other people's AirPods** are ignored. Advertisements can't be tied to a specific pair, so PodsControl only picks up a pair while your AirPods are connected to this PC, then follows that pair by its address and battery levels. Ear detection only runs while connected.
-- **Battery and ear detection** update when the earbuds broadcast new readings. BLE battery levels are reported in 10% steps. Open the lid with an earbud inside to refresh the case reading. PodsControl retains the last case reading after you close the lid. Ear detection can lag for the second earbud.
-- **AirPods controls** (noise control, press and hold, and the other settings above) require an active Apple Accessory Protocol (AAP) connection. Windows doesn't let apps open the Bluetooth channel AAP uses, so a bridge is needed. The app can connect to an existing MagicAAP interface, a compatible local named-pipe bridge, or a configured serial bridge. Bridge software and setup are separate from the standard download and source install. [MagicAAP documentation](https://magicpods.app/magicaap/) · [AAP bridge source](src/aap_bridge.rs)
-- **Spatial Audio** isn't available. Apple renders it on the iPhone, iPad or Mac using the AirPods' head tracking, and Windows has no way to do the same for other apps. Windows Sonic (Sound settings → your AirPods → Spatial sound) is the closest option, and the Controls tab links to it.
+These are the models the app recognizes. It has been tested with AirPods Pro 2 (USB-C) on Windows 11 Pro 26H1 with a MediaTek Bluetooth adapter. What you see depends on what your model broadcasts. If yours behaves differently, [open an issue](https://github.com/Soheab/airpods-control/issues).
+
+### Noise control needs a bridge
+
+Noise control, press and hold, Conversation Awareness and similar settings use Apple's own Bluetooth protocol (AAP), which Windows doesn't let apps reach. PodsControl shows them in a **Controls** tab when it finds a bridge: [MagicAAP](https://magicpods.app/magicaap/), a compatible named pipe, or a serial bridge. Bridges are separate software and aren't included. Without one, the tab stays hidden and everything else works.
+
+<details>
+<summary>Screenshot of the Controls tab</summary>
+<br/>
+<img src="docs/screenshots/controls.png" alt="Noise control, press and hold and Conversation Awareness settings for AirPods on Windows" width="280" />
+</details>
+
+## Questions
+
+### How do I check my AirPods battery on Windows 11?
+
+Pair and connect your AirPods, then open PodsControl. The levels appear once the AirPods broadcast them, usually within a few seconds. For the case, open the lid with an AirPod inside.
+
+### Why is the battery level rounded to 10%?
+
+That is how AirPods broadcast it over Bluetooth LE.
+
+### Does it pick up other people's AirPods?
+
+It only starts following a pair while your AirPods are connected to this PC, then keeps to that pair. Other AirPods nearby are ignored.
+
+### Does it work on Windows 10?
+
+It is made for and tested on Windows 11.
+
+### Does Spatial Audio work?
+
+No. Apple renders it on the iPhone, iPad or Mac. Windows Sonic is the closest option on Windows.
+
+### Does it install a driver or send data anywhere?
+
+It installs no driver. It only goes online to check GitHub for updates and to download one when you ask for it.
 
 ## Contributing
 
-Report a bug, suggest an improvement, or submit a pull request. [Issues](https://github.com/Soheab/airpods-control/issues) · [Pull requests](https://github.com/Soheab/airpods-control/pulls) · [Changelog](CHANGELOG.md) · [License](LICENSE)
+Bug reports, ideas and pull requests are welcome: [issues](https://github.com/Soheab/airpods-control/issues) · [pull requests](https://github.com/Soheab/airpods-control/pulls) · [building from source](docs/building.md). You can also reach `@soheab_` on [Discord](https://discord.com/users/150665783268212746).
 
-Contact `@soheab_` on Discord. [Discord profile](https://discord.com/users/150665783268212746)
+PodsControl is written in Rust with Win32, Direct2D and DirectWrite. It was originally built with [Gemini](https://gemini.google.com/) and [Antigravity](https://antigravity.google/). The glass design is inspired by [`liquid-glass-navbar`](https://github.com/soheab-com/liquid-glass-navbar).
+
+[MIT license](LICENSE). PodsControl is not affiliated with or endorsed by Apple. AirPods and Beats are trademarks of Apple Inc.

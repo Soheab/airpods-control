@@ -2,7 +2,9 @@
 name = "airpods-control"
 version = "0.2.0"
 edition = "2021"
-description = "Native Windows companion app for AirPods: battery, ear detection, and audio controls"
+description = "AirPods for Windows 11: battery levels, ear detection and audio switching"
+repository = "https://github.com/Soheab/airpods-control"
+keywords = ["airpods", "windows", "bluetooth", "battery", "audio"]
 authors = ["Soheab"]
 license = "MIT"
 # Only the app is built; private tools in the git-ignored `src/bin/` are not picked up.

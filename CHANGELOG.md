@@ -2,6 +2,32 @@
 
 All notable changes to PodsControl are documented here.
 
+## [Unreleased]
+
+### Added
+- **Liquid Glass** design, with a **Clear**, **Frosted**, **Tinted** or Windows **Acrylic** style and sliders for transparency, blur and edge distortion.
+- **Performance** setting for the glass: **Eco** (Windows' own blur, the default), **Balanced** (bends the background, updated when needed) and **Ultra** (updated live).
+- **Keep on Top** in Settings pins the window above other apps. It is off by default.
+- **Home Animations** in Settings turns off the moving waves, floating AirPods and gauge animations on the AirPods tab.
+- The AirPods tab shows the title and artist of what is playing, with skip buttons and a seek bar.
+- Hover text on buttons and less obvious settings.
+- Scroll the mouse wheel over the tab bar to switch tabs.
+- Global shortcuts can be changed: click one in Settings and press the new keys. `Esc` cancels, `Backspace` or `Delete` clears it.
+- `glass-theme.json` changes the glass look live in debug builds.
+
+### Changed
+- New icon, sharp at every size, in the executable, the tray and the taskbar.
+- **Settings**, **Audio** and **Controls** share one design: titled sections of rows on a scrolling page. The audio switching options moved from Settings to Audio, and the signal strength moved from Audio to Settings.
+- **Quit** is a button in the header, next to Hide.
+- The **Ear Detection** and **Case Popup** tiles no longer have ON/OFF pills; the icon and description show the state.
+- The noise control shortcut and the **Off** noise control mode are hidden while they can't be used.
+- New README, screenshots and banner, and a separate [guide to building from source](docs/building.md).
+
+### Fixed
+- The window and case popup show up in `Win+Shift+S` and `Print Screen` screenshots in every glass mode.
+- Lower CPU use while the window is open and idle.
+- A single stray Bluetooth packet no longer pauses your media: taking an AirPod out has to be confirmed by a second packet, or by 0.6 seconds without a contradicting one.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
