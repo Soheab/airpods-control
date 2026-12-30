@@ -6,7 +6,7 @@
 
 <p align="center">
   See your AirPods battery on Windows, pause media when you take one out, and switch audio output.<br/>
-  Free, open source, one 1.1 MB app, and no drivers to install.
+  Free, open source, one app under 1 MB, and no drivers to install.
 </p>
 
 <p align="center">
